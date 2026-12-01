@@ -1,7 +1,7 @@
 {
   "schema": "serial-job-session-integrity/v1",
-  "protocol_version": "5.3.1",
-  "generated_at": "2026-11-23T12:16:14+08:00",
+  "protocol_version": "5.3.2",
+  "generated_at": "2026-12-01T14:51:17+08:00",
   "files": {
     "CREDITS.md": "0ee6eed00d0e954ab122767059677662feea7c66f60e6c45bb04cd97d4e1bc88",
     "defaults.json": "2aad3905b8e9f1caa36cb4f3baac62c2c3110be992f9afd63925b43202686de8",
@@ -17,7 +17,7 @@
     "references/context-budget.md": "d238e41fa0398f045a3e0c50ca9fcb0f7c658a538fa87a5f1afb8d4ddc1ebb71",
     "references/estimates.md": "66f246a3c6d9af208a0e734417347ad2722f3b952f0487f4a0937c57e310283d",
     "references/feishu.md": "f5d76f4328683638f2b7d6cfb6a11163e41c88a4552175d72530f5eaa7cfedba",
-    "references/governance.md": "9440a712261ef729ac4d0ff624db01d9a4bed036f474f54f9f436dbb288cee02",
+    "references/governance.md": "eb4f3de364edf64c7155deba603ce16038b715b1e00000312fd1a25e1da8df15",
     "references/nesting.md": "c093fede878b010f97ca4aa18c7fed81bfa6a84296a89dd31e00e9499fa9b8e2",
     "references/reporting.md": "967925eb5289ee5e7e53a4b78f278e28df4ffae056c783f3fd5fc3af1ee55365",
     "references/runtime.md": "4a6f2e2059a438bf96380d6a8eb71f8685fdc84aefe89fec4c2fddbc88839bff",
@@ -41,7 +41,7 @@
     "scripts/test_sjs_context_budget.py": "e6ad3ee637ae11132dfef7441126f21ce82e6c33e43ed8e99aee69acfa4fbf52",
     "scripts/test_sjs_modules.py": "75207bec04eb36c2eda067b25c946c8f4817d633109f37edee49f3334458cda9",
     "scripts/test_sjs_v5.py": "08cfa12bad03b4255a48ec6b599f7fa74008269febfae224594c8a7c3a6a4af2",
-    "SKILL.md": "e1fe3c6ad70f8711d9997b5dc34838f22145722975c1add8910dcd0d357acdca",
-    "VERSION": "ee059d0775289e876f5e34efd57679411860c0164ae0dc69dcf7877dce4e66fb"
+    "SKILL.md": "5dcfd0bccab1bcbc691a8c81e6950b408dfe72c3df0cb2e5cd978afad6ac21cb",
+    "VERSION": "65067e6da65a6b56fb05d23abe011b40bbefac497c69a9475a7d0c81ca03da6f"
   }
 }
