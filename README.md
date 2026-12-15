@@ -66,6 +66,14 @@ python scripts/sjs.py context --view recovery --instance <project>/.cursor/workf
 
 标准口令为 `route_key：意图`，如 `界面优化：推进`。宿主必须显式加载本 skill 或转发口令；`disable-model-invocation: true` 的含义见 [安装说明](INSTALL.md)。
 
+## 5.4 的暂停与复核
+
+- `apply` 支持[暂停和逐项解除](references/pauses.md)。新 `block` 也会阻止开工和验收，旧日志保留原有语义。
+- 派工前用 [`reviewer-check`](references/review.md) 查询复核资格。验收评估须显式记录 `by`，复用历史成果时用 `reuse_from` 固定来源版本。
+- 在[工作流约束](references/constraints.md)中可选开启方向必须通过和逐级参数上限。默认决策和普通参数合并方式不变。
+
+已有 v5 实例升级后可先只读检查。首次写入前按[升级说明](INSTALL.md)审阅并显式重绑定。
+
 ## 在 DSH（DeepSeek Harness）中安装
 
 本仓同时是一个 **DSH bundle**：安装后它把 `SKILL.md` 注册成名为 `serial-job-session` 的 skill（资源根仍是本仓目录），并新增 `sjs` 工具，在**当前会话工作目录**里调用 `scripts/sjs.py`。因此不需要再关心仓库绝对路径和 Python 解释器位置，`init / context / start / apply / check / recover` 等子命令都能直接调。

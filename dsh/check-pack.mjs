@@ -13,14 +13,18 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(PLUGIN_DIR, '..')
+const manifest = JSON.parse(readFileSync(path.join(ROOT, 'skill-integrity.json'), 'utf8'))
 
 /** Paths the installed plugin cannot work without. */
-const REQUIRED = [
+const REQUIRED = new Set([
+  // Every integrity-tracked file is required even if no command imports it.
+  ...Object.keys(manifest.files),
   'package.json',
   'SKILL.md',
   'VERSION',
@@ -42,7 +46,7 @@ const REQUIRED = [
   'dsh/locale/zh.json',
   'dsh/INTRO.md',
   'dsh/INTRO.en.md',
-]
+])
 
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const output = execFileSync(npm, ['pack', '--dry-run', '--json'], {
@@ -54,7 +58,7 @@ const output = execFileSync(npm, ['pack', '--dry-run', '--json'], {
 })
 const report = JSON.parse(output)
 const files = new Set(report[0].files.map((entry) => entry.path))
-const missing = REQUIRED.filter((relative) => !files.has(relative))
+const missing = [...REQUIRED].filter((relative) => !files.has(relative))
 
 if (missing.length > 0) {
   console.error(`smoke:pack FAILED — the tarball is missing ${missing.length} required file(s):`)
@@ -62,7 +66,7 @@ if (missing.length > 0) {
   process.exit(1)
 }
 
-assert.ok(report[0].files.length >= REQUIRED.length)
+assert.ok(report[0].files.length >= REQUIRED.size)
 console.log(
-  `smoke:pack OK — ${report[0].filename}: ${report[0].files.length} files, all ${REQUIRED.length} required paths present.`,
+  `smoke:pack OK — ${report[0].filename}: ${report[0].files.length} files, all ${REQUIRED.size} required paths present.`,
 )

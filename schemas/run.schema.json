@@ -11,6 +11,8 @@
       "on_failure": {"enum": ["skip", "stop"]},
       "max_retries": {"type": "integer", "minimum": 0},
       "independent_review": {"type": "boolean"},
+      "direction_must_pass": {"type": "boolean"},
+      "capped_parameters": {"type": "array", "items": {"type": "string", "minLength": 1}},
       "risk_ceiling": {"enum": ["low", "medium", "high"]},
       "thresholds": {"type": "object", "properties": {"feasibility": {"type": "number", "minimum": 0, "maximum": 100}, "direction": {"type": "number", "minimum": 0, "maximum": 100}, "acceptance": {"type": "number", "minimum": 0, "maximum": 100}}}
     }},

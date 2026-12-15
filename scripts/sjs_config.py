@@ -5,12 +5,14 @@ import copy
 import hashlib
 import json
 import math
+import re
 from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODES = ("manual", "conditional", "full_ai")
 RISKS = {"low": 0, "medium": 1, "high": 2}
+WORKFLOW_ONLY_POLICY = {"direction_must_pass", "capped_parameters"}
 
 
 class SJSError(RuntimeError):
@@ -51,7 +53,9 @@ def merge(base, extra):
 
 
 def number(value, minimum=0, maximum=None):
-    return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum and (maximum is None or value <= maximum)
+    # JSON integers have arbitrary precision. Float coercion can overflow.
+    finite = type(value) is int or isinstance(value, float) and math.isfinite(value)
+    return finite and value >= minimum and (maximum is None or value <= maximum)
 
 
 # Release metadata that must not change the shared-method compatibility identity.
@@ -91,8 +95,21 @@ def same_template(left, right):
     return left == right
 
 
-def policy_errors(policy):
+def _constraint_policy_errors(policy):
     errors = []
+    if not isinstance(policy.get("direction_must_pass", False), bool):
+        errors.append("policy.direction_must_pass")
+    paths = policy.get("capped_parameters", [])
+    if (not isinstance(paths, list)
+            or not all(isinstance(p, str) and p.startswith("/") and p == p.strip()
+                       and not re.search(r"~(?![01])", p) for p in paths)
+            or len(paths) != len(set(paths))):
+        errors.append("policy.capped_parameters")
+    return errors
+
+
+def policy_errors(policy):
+    errors = _constraint_policy_errors(policy)
     if policy.get("mode") not in MODES:
         errors.append("policy.mode")
     if policy.get("on_failure") not in {"skip", "stop"}:
@@ -114,12 +131,17 @@ def policy_errors(policy):
 
 def prepare_config(raw):
     require(isinstance(raw, dict), "CONFIG_OBJECT_REQUIRED")
+    # Don't silently discard a malformed opt-in rule during blank-value cleanup.
+    if isinstance(raw.get("policy"), dict):
+        errors = _constraint_policy_errors(raw["policy"])
+        require(not errors, "INVALID_POLICY", fields=errors)
     raw = clean(raw)
     require(raw.get("schema", "sjs-run/v5") == "sjs-run/v5", "UNSUPPORTED_PROTOCOL")
     for key in ("policy", "authorization", "modules", "limits", "rotation", "budget", "feishu", "estimates", "parameters"):
         require(key not in raw or isinstance(raw[key], dict), "INVALID_CONFIG_SECTION", field=key)
     defaults = json.loads((ROOT / "defaults.json").read_text(encoding="utf-8"))
     cfg = merge(defaults, raw)
+    parameter_constraints(cfg)
     missing = policy_errors(cfg.get("policy", {}))
     for field in ("goal", "route_key"):
         if not isinstance(cfg.get(field), str) or not cfg[field]:
@@ -172,7 +194,9 @@ def effective_policy(cfg, task=None, tasks=None):
     base = cfg["policy"]
     if task and task.get("parent_id") and tasks:
         base = effective_policy(cfg, tasks[task["parent_id"]], tasks)
-    return merge(base, (task or {}).get("policy", {}))
+    # Historical task overrides may contain keys that were previously ignored.
+    overrides = (task or {}).get("policy", {})
+    return merge(base, {k: v for k, v in overrides.items() if k not in WORKFLOW_ONLY_POLICY})
 
 
 def effective_parameters(cfg, task=None, tasks=None):
@@ -182,8 +206,51 @@ def effective_parameters(cfg, task=None, tasks=None):
     return merge(base, (task or {}).get("parameters", {}))
 
 
+def capped_value(parameters, pointer):
+    """None means inherit. Replacing an ancestor object cannot erase a cap."""
+    value = parameters
+    for token in pointer.split("/")[1:]:
+        key = token.replace("~1", "/").replace("~0", "~")
+        require(isinstance(value, dict), "INVALID_CAPPED_PARAMETER", pointer=pointer)
+        if key not in value:
+            return None
+        value = value[key]
+    require(number(value), "INVALID_CAPPED_PARAMETER", pointer=pointer)
+    return value
+
+
+def parameter_constraints(cfg, task=None, tasks=None):
+    """Validate and explain the numeric ceilings at each explicit scope."""
+    caps = cfg["policy"].get("capped_parameters", [])
+    if not caps:
+        return {}
+    chain = []
+    while task:
+        chain.append(task)
+        task = tasks[task["parent_id"]] if task.get("parent_id") else None
+    result = {}
+    for pointer in caps:
+        ceiling = capped_value(cfg.get("parameters", {}), pointer)
+        require(ceiling is not None, "CAPPED_PARAMETER_REQUIRED", pointer=pointer)
+        sources = [{"scope": "workflow", "value": ceiling}]
+        for owner in reversed(chain):
+            value = capped_value(owner.get("parameters", {}), pointer)
+            if value is not None:
+                require(value <= ceiling, "PARAMETER_CAP_EXCEEDED", pointer=pointer,
+                        task_id=owner["id"], ceiling=ceiling, value=value)
+                ceiling = value
+                sources.append({"scope": "task", "task_id": owner["id"], "value": value})
+        result[pointer] = {"ceiling": ceiling, "sources": sources}
+    return result
+
+
+def valid_approval(approval):
+    return isinstance(approval, dict) and all(
+        isinstance(approval.get(key), str) and approval[key].strip() for key in ("by", "source"))
+
+
 def human(actor, approval=None):
-    return actor.get("kind") == "human" or bool(isinstance(approval, dict) and approval.get("by") and approval.get("source"))
+    return actor.get("kind") == "human" or valid_approval(approval)
 
 
 def validate_overrides(overrides, instance):

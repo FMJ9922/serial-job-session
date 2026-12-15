@@ -1,6 +1,6 @@
 # Serial Job Session (serial-job-session for DSH)
 
-> Plugin and skill protocol share one version, `5.2.0` (`VERSION` and `package.json`). Template identity rests on `method` (shared-method files), so a version bump alone no longer reports `TEMPLATE_CHANGED` for existing instances.
+> Since `5.2.0`, the plugin and skill protocol share one version number (`VERSION` and `package.json`). Template identity rests on `method` (shared-method files), so a version bump alone no longer reports `TEMPLATE_CHANGED` for existing instances.
 >
 > 中文：[INTRO.md](INTRO.md)
 
@@ -24,7 +24,7 @@
 - **Append-only**: committed events are never rewritten; revisions are new events, and failure records stay.
 - **Disposable snapshot**: `state` is a projection — `check` validates it, `rebuild` recreates it.
 - **Lazy modules**: estimate timing and the Feishu mirror are off by default; while off, they perform no probing and no remote calls.
-- **One entry point**: `init / context / context-budget / start / apply / handoff / check / rebuild / recover / stats / sync`.
+- **One entry point**: `init / context / context-budget / reviewer-check / start / apply / handoff / check / rebuild / recover / stats / sync`.
 - **Context budgeting**: `context-budget` reads one Codex thread history in read-only mode and estimates remaining capacity before dispatching a subagent.
 
 ## Strengths
@@ -58,6 +58,10 @@
 | Tool `sjs` | Runs `scripts/sjs.py` in the session working directory, sending JSON payloads on stdin and returning the CLI's JSON |
 | Settings panel | Settings → Serial Jobs (also on the bundle page): interpreter, timeout, extra arguments, environment probe and read-only facts |
 | Local JSON API | `GET /serial-job-session/api/state`, `POST /serial-job-session/api/settings`, `POST /serial-job-session/api/probe` (same-origin only, JSON body required) |
+
+Record a pause or release it with the [`pause` and `release_pause`](../references/pauses.md) operations in `apply`. Before dispatch, read `context` for pauses on the task and its parent scopes.
+
+Before assigning a reviewer, run the read-only [`reviewer-check`](../references/review.md) command. Include `task_id`, `contract_version`, `candidate_version`, `by` and optional `reuse_from` in `input`. The host verifies the reviewer’s identity. Check `eligible` and `reason` even when the command succeeds.
 
 ## Cautions
 

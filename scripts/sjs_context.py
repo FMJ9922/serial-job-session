@@ -5,8 +5,11 @@ import copy
 import json
 import re
 
-from sjs_config import ROOT, canonical, effective_parameters, effective_policy, require, same_template, template_identity
+from sjs_config import (ROOT, canonical, effective_parameters, effective_policy,
+                        parameter_constraints, require, same_template, template_identity)
 from sjs_model import ancestors, blocked_dependencies
+from sjs_pauses import active_pauses
+from sjs_review import reviewer_check
 
 
 def _select_recovery_task(state, task_id):
@@ -36,7 +39,7 @@ _RESUMED_REPORT = re.compile(
     r"pause (?:lifted|revoked))\b)", re.IGNORECASE)
 
 
-def _recovery_dispatch(state, task):
+def _dispatch(state, task):
     sources = []
     statuses = set()
 
@@ -47,6 +50,8 @@ def _recovery_dispatch(state, task):
 
     if state["halted"]:
         note("halted", None, "halted", True)
+    for pause in active_pauses(state, task):
+        note("paused", pause["task_id"], "pause", pause)
     scopes = [(None, state["config"])]
     if task:
         scopes.extend((key, state["tasks"][key]) for key in reversed(ancestors(state, task)))
@@ -67,7 +72,8 @@ def _recovery_dispatch(state, task):
                 note("review_pause", task_id, "progress", statement)
     status = next((key for key in ("halted", "paused", "review_pause", "blocked") if key in statuses),
                   "unverified")
-    return {"allowed": False, "status": status, "sources": sources}
+    return {"allowed": False, "status": status, "sources": sources,
+            "hard_paused": any(item["field"] == "pause" for item in sources)}
 
 
 def project_pointer(payload, pointer, *, keys_only=False):
@@ -110,12 +116,19 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
     domain = domain or (task or {}).get("domain", "default")
     candidates = [r for r in state["roles"].values() if r["status"] == "active" and r["role"] == role and r["domain"] == domain
                   and r["definition_version"] == definitions["version"] and r["host_session"] == host_session]
-    if task and role == "reviewer":
-        candidates = [r for r in candidates if r["handle"] not in task["contributors"]
-                      and not (task["attempt"] >= 2 and r["handle"] in task["reviewers"])]
+    if role == "reviewer":
+        candidates = [r for r in candidates if task and reviewer_check(state, {
+            "task_id": task["id"], "contract_version": task["contract_version"],
+            "candidate_version": (task.get("candidate") or {}).get("version"),
+            "by": {"id": r["handle"], "kind": "agent", "principal_id": r.get("principal_id")},
+        })["eligible"]]
     reuse = {"action": "reuse", "handle": candidates[-1]["handle"], "validate_with_host": True} if candidates else {
         "action": "spawn", "reason": "No eligible handle in the current host session; use this handoff as initialization."}
+    dispatch = _dispatch(state, task)
+    if dispatch["status"] != "unverified":
+        reuse = {"action": "wait", "reason": dispatch["status"]}
     payload = {"schema": "sjs-context/v5", "revision": state["revision"], "task_id": (task or {}).get("id"),
+               "dispatch": dispatch,
                "goal": cfg["goal"], "authorization": cfg["authorization"], "workspace": cfg["workspace"],
                "constraints": cfg.get("constraints", []), "policy": effective_policy(cfg, task, tasks),
                "limits": cfg["limits"], "budget": cfg.get("budget", {}), "halted": state["halted"],
@@ -127,12 +140,14 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
         full_args = ["--view", "full", "--task-id", task["id"]] if task else None
         payload.update(schema="sjs-recovery/v5", selection=selection, full_view_args=full_args,
                        rebind_required=not same_template(cfg["template"], template_identity()),
-                       dispatch=_recovery_dispatch(state, task), tokens_used=state["tokens_used"])
+                       tokens_used=state["tokens_used"])
         # Recovery reports identity only. The legacy role.session includes a spawn recommendation.
         del payload["role"]["session"]
         payload["warnings"].append("READ_ONLY_RECOVERY: check full terms, effective parameters and current user instructions before execution")
     else:
         payload["parameters"] = effective_parameters(cfg, task, tasks)
+        if cfg["policy"].get("capped_parameters"):
+            payload["parameter_constraints"] = parameter_constraints(cfg, task, tasks)
     if task:
         keys = ("id", "title", "parent_id", "contract", "contract_version", "status", "blocked_reason", "attempt", "revision",
                 "paths", "tools", "resources", "candidate", "overrides", "progress", "last_feedback", "recovery", "accepted_version", "last_patch")
@@ -151,6 +166,8 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
             overrides.update({o["step"]: o for o in task.get("overrides", [])})
             payload["task"]["overrides"] = list(overrides.values())
             payload["task"]["assessments"] = copy.deepcopy(task["assessments"])
+            payload["task"]["contributors"] = list(task["contributors"])
+            payload["task"]["reviewers"] = list(task["reviewers"])
             payload["task"]["dependencies"] = [{"id": key, "status": tasks[key]["status"], "version": tasks[key].get("accepted_version"),
                                                  "outputs": (tasks[key].get("candidate") or {}).get("evidence", [])} for key in task["depends_on"]]
             payload["task"]["children"] = [{"id": t["id"], "status": t["status"], "required": t["required"]} for t in tasks.values() if t.get("parent_id") == task["id"]]
@@ -164,19 +181,24 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
         menu_tasks = (tasks[key] for key in selection["active_leaf_ids"])
     elif recovery_view and task:
         menu_tasks = ()
-    for t in menu_tasks:
-        if t["status"] not in {"accepted", "cancelled"}:
-            payload["menu"].append({"id": t["id"], "title": t["title"], "status": t["status"],
-                                    "parent_id": t.get("parent_id"), "blocked_by": blocked_dependencies(state, t),
-                                    "ready": t["status"] == "ready" and not blocked_dependencies(state, t) and not state["halted"],
-                                    "reason": t.get("blocked_reason")})
-            if recovery_view:
-                del payload["menu"][-1]["ready"]
-                if ambiguous:
-                    payload["menu"][-1]["dispatch_status"] = _recovery_dispatch(state, t)["status"]
-    payload["menu_count"] = len(payload["menu"])
-    if not ambiguous:
-        payload["menu"] = payload["menu"][:32]
+    menu_tasks = [t for t in menu_tasks if t["status"] not in {"accepted", "cancelled"}]
+    payload["menu_count"] = len(menu_tasks)
+    for t in (menu_tasks if ambiguous else menu_tasks[:32]):
+        blocked = blocked_dependencies(state, t)
+        gate = dispatch if t is task else _dispatch(state, t)
+        pauses = [s["value"] for s in gate["sources"] if s["field"] == "pause"]
+        item = {"id": t["id"], "title": t["title"], "status": t["status"],
+                "parent_id": t.get("parent_id"), "blocked_by": blocked, "reason": t.get("blocked_reason")}
+        if not recovery_view:
+            item["ready"] = t["status"] == "ready" and not blocked and gate["status"] == "unverified"
+        if ambiguous or gate["status"] != "unverified":
+            item["dispatch_status"] = gate["status"]
+        if pauses:
+            item.update(reason=pauses[0]["reason"], pause_ids=[p["pause_id"] for p in pauses])
+        elif gate["status"] != "unverified":
+            item["reason"] = item["reason"] or gate["status"]
+            item["advisory"] = not state["halted"]
+        payload["menu"].append(item)
     if since is not None:
         require(isinstance(since, int) and 0 <= since <= state["revision"], "INVALID_CONTEXT_CURSOR")
         changed = [t["id"] for t in tasks.values() if t["revision"] > since]

@@ -12,6 +12,12 @@
 
 5.3.0 增加精简恢复视图与新增阻断项的治理规则。旧 v5 实例可直接只读查看。使用新版方法写入前，按上述流程审阅并显式重绑定。
 
+### 从旧版 v5 升级到 5.4
+
+本次方法身份变化。升级前保留旧安装和实例备份，先在副本上执行 `context --instance PATH --view recovery`，检查 `rebind_required`、当前合同和暂停依据。旧 `block` 保留为交接备注。升级后提交的新 `block` 会建立[硬暂停](references/pauses.md)。新验收评估须显式提供 `assessment.by`，详见[复核资格](references/review.md)。
+
+审阅新版并取得真实的人类授权后，用 `apply` 单独提交一条 `rebind_template` 操作，带上新 `template`、`reason` 和人类来源。然后用 `check --instance PATH` 验证回放，核对原有历史和验收义务。只在确认后对正式实例执行。旧版程序不理解新增事件，回退时使用原安装及升级前的实例副本，保留新版日志以供对账。
+
 `run.json` 保存创建时显式参数；不要手改运行中实例的创建配置。策略变化使用 set_policy 事件。模板重绑定也只追加事件，历史配置和判断保留。共享模板的身份可用 Python API `sjs_config.template_identity()` 获取（`method` 是兼容身份，`integrity` 是完整安装摘要），或从新安装的 init --dry-run 返回值获取。
 
 本版本仅支持新建 v5 实例，不保留旧版执行器或导入器。需要继续使用旧实例时保留原版本安装；v5 不扫描、不转换、不删除它们。

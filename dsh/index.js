@@ -72,6 +72,7 @@ const COMMANDS = [
   'init',
   'context',
   'context-budget',
+  'reviewer-check',
   'start',
   'apply',
   'handoff',
@@ -577,6 +578,8 @@ const OP_LABELS = {
   fail: '失败',
   cancel: '取消',
   block: '阻塞',
+  pause: '暂停',
+  release_pause: '解除暂停',
   progress: '进展',
   nest: '拆分',
   revise_contract: '修订合同',
@@ -621,6 +624,7 @@ export function describeCall(args) {
   if (command === 'init') return `${base} · ${args.dryRun === true ? '预检创建' : '创建实例'}`
   if (command === 'context') return `${base} · 读取当前任务`
   if (command === 'context-budget') return `${base} · 估算上下文余量`
+  if (command === 'reviewer-check') return `${base} · 查询任务 ${args.input?.task_id ?? '?'} 的复核资格`
   if (command === 'start') return `${base} · 任务 ${args.taskId ?? '?'}`
   if (command === 'handoff') return `${base} · 任务 ${args.taskId ?? '?'}`
   if (command === 'check') return `${base} · 校验实例`
@@ -658,12 +662,12 @@ export function describeCall(args) {
 }
 
 /**
- * Whether a successful result still leaves a human decision pending.
+ * Whether a successful result contains a denied operation.
  *
  * @param {Record<string, unknown>} value tool result.
  * @returns {boolean} whether any outcome was denied by policy or review.
  */
-function decisionNeedsHuman(value) {
+function hasDeniedDecision(value) {
   const outcomes = value?.data?.outcomes
   return (
     Array.isArray(outcomes) &&
@@ -695,10 +699,10 @@ export function reportReminder(args, value) {
   if (value?.data?.duplicate === true) return ''
   if (command === 'apply' || command === 'start') {
     if (command === 'apply' && !hasBusinessChange(args)) return ''
-    if (decisionNeedsHuman(value)) {
+    if (hasDeniedDecision(value)) {
       return (
-        '[向人类汇报] 本轮未推进：先读 outcomes 里的 decision/reason，向用户说明任务仍是 ' +
-        'ready/doing/awaiting_acceptance、为什么被拦、需要用户决定什么；不要写成“已开工/已完成”。'
+        '[向人类汇报] 先读 outcomes 里的 decision 和 reason，区分已生效与未推进的操作。' +
+        '向用户说明当前任务状态或路线、受阻原因、下一步以及需要用户决定的事项。'
       )
     }
     return (
@@ -717,6 +721,9 @@ export function reportReminder(args, value) {
       '[向人类汇报] 恢复会话时：有当前任务就复述北极星、当前卡和上次进展；没有当前任务就说明暂停原因、' +
       '可选卡和下一步，请用户选择或按模式选择。'
     )
+  }
+  if (command === 'reviewer-check' && value?.data?.eligible === false) {
+    return '[复核资格] 本次复核暂勿派工。请按 reason 核对主体身份、合同、候选和复验来源。'
   }
   return ''
 }
@@ -755,6 +762,12 @@ export function buildFailureText(args, outcome) {
     hint =
       '[向人类汇报] revision 已变化：先重新 context 取当前 revision，说明刚刚发生了什么，再重试；' +
       '不要用旧 revision 硬重试。'
+  } else if (/PAUSE_ACTIVE|PAUSE_RELEASE_FORBIDDEN|PAUSE_NOT_ACTIVE|STALE_PAUSE|PAUSE_ID_REUSED/.test(detail)) {
+    hint = '[向人类汇报] 先读 context 核对暂停范围、来源、版本与恢复条件。仅有权者可解除指定暂停，禁止自行冒充人类批准。'
+  } else if (/REVIEWER_NOT_INDEPENDENT|FRESH_REVIEWER_REQUIRED/.test(detail)) {
+    hint = '[向人类汇报] 请更换复核主体，派工前用 reviewer-check 核对资格。只更换会话或句柄不足以满足独立性要求。'
+  } else if (/PARAMETER_CAP_EXCEEDED|INVALID_CAPPED_PARAMETER|CAPPED_PARAMETER_REQUIRED/.test(detail)) {
+    hint = '[向人类汇报] 核对受限参数路径、流程上限与父任务取值。子任务不能调高上限，零值同样生效。'
   } else if (/TASK_NOT_ACTIVE|TASK_NOT_READY/.test(detail)) {
     hint = '[向人类汇报] 任务状态不允许该操作：先读 context 说明当前状态和需要用户做什么，不要反复重试。'
   } else if (outcome?.timedOut) {
@@ -971,7 +984,9 @@ function buildTool(ctx) {
     description:
       'Run the serial-job-session v5 CLI (scripts/sjs.py) inside the current session working directory. ' +
       'Start a handoff with command=context and view=recovery. Check the selected task, pause instructions and ' +
-      'outstanding checks. Use view=full for details before acting within the current authorization. Write ' +
+      'outstanding checks. Use view=full for details before acting within the current authorization. ' +
+      'Check reviewer eligibility with reviewer-check before dispatch. The host verifies identity. ' +
+      'Use pause and release_pause through apply. Only record human actors or approvals with a real human source. Write ' +
       'an append-only event with `apply` (or the `start` shortcut). Feed JSON payloads through `input`; they ' +
       'travel to the CLI on stdin. Never pass `human: true` unless a real human gave the instruction in this ' +
       'conversation, and never invent evidence. The CLI returns UTF-8 JSON; a non-zero exit is reported as a ' +
@@ -992,6 +1007,7 @@ function buildTool(ctx) {
           description:
             'init (create an instance, usually with dryRun first), context (read the bounded menu and current card), ' +
             'context-budget (estimate the selected Codex thread context remaining for a subagent task), ' +
+            'reviewer-check (read-only eligibility for this candidate, inspect eligible and reason), ' +
             'start, apply (one command with operations), handoff, check (replay and validate), rebuild (reset the snapshot), ' +
             'recover (drop an uncommitted tail), stats, sync (optional module flush).',
         },
@@ -1007,10 +1023,12 @@ function buildTool(ctx) {
           type: 'object',
           description:
             'JSON payload the command expects (init run config, or an apply command with command_id, ' +
-            'expected_revision, actor and operations). For context-budget it may contain task_text, task_tool_tokens and recent_tasks. Sent on stdin as `--input -`.',
+            'expected_revision, actor and operations). For reviewer-check pass task_id, contract_version, ' +
+            'candidate_version, by (id, kind, optional stable principal_id) and optional reuse_from with pinned task versions. ' +
+            'For context-budget it may contain task_text, task_tool_tokens and recent_tasks. Sent on stdin as `--input -`.',
         },
         workspace: { type: 'string', description: 'Workspace root override for the CLI.' },
-        taskId: { type: 'string', description: 'Task id for start, report, accept and related commands.' },
+        taskId: { type: 'string', description: 'Task id for start, context and handoff. For reviewer-check use input.task_id. For apply use task_id in each operation.' },
         commandId: { type: 'string', description: 'Unique command id for one apply/start command.' },
         expectedRevision: {
           type: 'integer',

@@ -12,7 +12,7 @@
 
 恢复视图保留目标、全部合同检查、授权范围、预算及暂停依据。它用于定位工作，宿主在派发或写入前还应核对最新用户指令、实例 revision 和当前完整条款。工作流停派、任务阻塞、用户要求暂停时均应尊重相应范围。历史暂停记录可能只有自然语言，请阅读原文；没有匹配到暂停提示也不能据此推断有执行权限。
 
-在已有 `set_parameters` 操作中可按用户指令的实际范围记录 `recovery_pause: {paused: true, source: "用户指令的可核对来源"}`。工作流范围省略 task_id，任务范围指定 task_id。明确恢复后在同一范围记录 `paused: false` 及新来源，并更新相关任务的最新进度。恢复视图也检查祖先任务的暂停。结构化标记用于交接，CLI 的失败停派及原有授权仍各自生效。老实例中，最新进度里明确的暂停表述可显示为 `review_pause`，附原话供宿主核对。
+收到暂停指令时，按[暂停与解除](pauses.md) 记录 `pause`。完整与精简视图的 `dispatch.hard_paused` 标明当前范围有无生效的硬暂停。历史 `parameters.recovery_pause`、`blocked_reason` 和进度中的暂停提示仍供交接核对。宿主须尊重尚未撤回的用户要求。
 
 大合同的额外条款及继承参数保留在完整视图。使用 `context --instance PATH --view full --task-id ID` 读取对应任务；取单个字段可加 `--pointer /task/contract/checks/0` 或 `--pointer /parameters/参数名`。对对象使用 `--pointer /parameters --keys-only` 可先列键名。JSON Pointer 中键名的 `~`、`/` 分别写成 `~0`、`~1`。跨调用核对 revision，变更后重新读取相关约束。开始执行或验收前读取适用的方法、授权例外与所引用的真实证据。
 
@@ -45,7 +45,7 @@
 {"op":"report","task_id":"1","candidate_version":"candidate-1","by":{"id":"worker-1","kind":"agent"},"evidence":["artifacts/1-runtime.png"],"summary":"实现及自检结果"}
 ```
 
-独立评估放进下一条 apply 的 operations：
+派工前用 `reviewer-check --instance PATH --input review.json` 核对[复核资格与复验来源](review.md)。将独立评估放进下一条 apply 的 operations。
 
 ```json
 {
@@ -69,7 +69,8 @@
 - assess：task_id、phase、assessment。start、accept：task_id、可选 approval。
 - report：task_id、candidate_version、by、evidence；贡献者包含 report.by 和 contributors。
 - reject / fail / cancel：task_id、reason，可选 preserved_results / recovery / learning。
-- block：task_id、reason。revise_contract：task_id、contract、reason；patch：已验收 task_id、summary、evidence。
+- `pause`、`release_pause` 和任务快捷操作 `block` 的字段与权限见[暂停与解除](pauses.md)。
+- revise_contract：task_id、contract、reason；patch：已验收 task_id、summary、evidence。
 - progress：task_id、summary、可选 questions / decisions / next_steps 数组；最新进展进入 handoff，旧记录仍在日志，不另建历史文档。
 - set_policy：policy、可选 task_id 与 approval；缺少 task_id 表示工作流策略修订。
 - nest：父 task_id、reason、可选 approval，随后 create 子任务。
@@ -82,7 +83,9 @@
 - usage：tokens、source；budget 可限制 max_tasks、max_active_agents、max_tokens 或带时区 deadline。只使用可信宿主数据。
 - rebind_template：template（新 version/integrity/method）、reason 和真实人类来源。resume：真实人类来源，解除 stop 失败策略造成的派发暂停。
 
-可选 approval 结构为 `{by, source}`，必须能对应真实人类指令。它是来源声明，不是系统鉴权。纯 worker/reviewer 等角色不能直接写控制日志，须由编排器接收结果并合并。
+可选 `approval` 结构为 `{by, source}`，两项均须为非空字符串，能对应真实人类指令。宿主负责核实来源。纯 worker/reviewer 等角色不能直接写控制日志，须由编排器接收结果并合并。
+
+工作流可以启用[方向必须通过及参数上限](constraints.md)。未配置的普通参数沿用原有合并顺序。
 
 ## 输出与汇报
 

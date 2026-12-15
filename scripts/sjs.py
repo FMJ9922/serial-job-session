@@ -19,7 +19,7 @@ def emit(payload):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("init", "context", "context-budget", "start", "apply", "handoff", "check", "rebuild", "recover", "stats", "sync"))
+    parser.add_argument("command", choices=("init", "context", "context-budget", "reviewer-check", "start", "apply", "handoff", "check", "rebuild", "recover", "stats", "sync"))
     parser.add_argument("--instance")
     parser.add_argument("--route-key")
     parser.add_argument("--workspace")
@@ -130,6 +130,10 @@ def main(argv=None):
         elif args.command == "apply":
             require(request is not None, "INPUT_REQUIRED")
             result = store.apply_command(root, request)
+        elif args.command == "reviewer-check":
+            from sjs_review import reviewer_check
+            require(request is not None, "INPUT_REQUIRED")
+            result = reviewer_check(store.load_snapshot(root), request)
         elif args.command in {"context", "handoff"}:
             from sjs_context import build_context, project_pointer
             view = args.view or "full"

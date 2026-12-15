@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from sjs_config import SJSError, canonical, digest, require
+from sjs_pauses import active_pauses, require_unpaused
 import sjs_store as store
 
 FIELDS = {"key": "SJS key", "title": "任务", "status": "状态", "description": "详细描述", "version": "合同版本"}
@@ -88,6 +89,8 @@ def sync(instance, *, event="flush", dry_run=False, invoke=None):
     # receipts. A second controller cannot race the mirror with newer tasks.
     with store.file_lock(store.private_dir(root) / "writer.lock"):
         state = store.load_snapshot(root)
+        if event != "probe":
+            require_unpaused(state)
         private = store.private_dir(root)
         with tempfile.TemporaryDirectory(prefix="sync-", dir=private) as temporary:
             def call(*args, payload=None):
@@ -171,8 +174,11 @@ def sync(instance, *, event="flush", dry_run=False, invoke=None):
                         require(key not in by_key, "DUPLICATE_REMOTE_KEY")
                         by_key[key] = row
                 records = dict(state["sync"].get("records", {}))
-                synced, pending = [], []
+                synced, pending, paused = [], [], []
                 for task_id, task in state["tasks"].items():
+                    if active_pauses(state, task):
+                        paused.append(task_id)
+                        continue
                     fields = _task_fields({**cfg, "instance_id": state["config"]["instance_id"]}, task)
                     fingerprint = digest(fields)
                     previous = records.get(task_id, {})
@@ -195,7 +201,7 @@ def sync(instance, *, event="flush", dry_run=False, invoke=None):
                     records[task_id] = {"status": "synced", "record_id": observed.get("record_id", observed.get("id")), "fingerprint": fingerprint}
                     receipt({"records": records, "last_error": None})
                     synced.append(task_id)
-                return {"ok": not pending, "synced": synced, "pending": pending,
+                return {"ok": not pending, "synced": synced, "pending": pending, "paused": paused,
                         "warning": "Pending remote creates require readback or explicit reconciliation; they are not blindly recreated." if pending else None}
             except Exception as exc:
                 code = exc.code if isinstance(exc, SJSError) else type(exc).__name__

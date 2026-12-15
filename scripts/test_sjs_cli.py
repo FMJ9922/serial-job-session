@@ -74,10 +74,24 @@ class CliTests(unittest.TestCase):
             invalid_write = cli("apply", payload={}, extra=("--view", "recovery"), expected=1)
             self.assertEqual(invalid_write["error"], "CONTEXT_OPTIONS_REQUIRE_READ_COMMAND")
             self.assertEqual(store.load_snapshot(instance)["revision"], part["revision"])
-            apply({"op": "report", "task_id": "a", "candidate_version": "v1", "by": {"id": "worker", "kind": "agent"}, "evidence": ["artifacts/proof.json"]})
+            reported = apply({"op": "report", "task_id": "a", "candidate_version": "v1", "by": {"id": "worker", "kind": "agent"}, "evidence": ["artifacts/proof.json"]})
+            before = {p: p.read_bytes() for p in instance.rglob("*") if p.is_file()}
+            request = {"task_id": "a", "contract_version": 1, "candidate_version": "v1"}
+            self.assertEqual(cli("reviewer-check", expected=1)["error"], "INPUT_REQUIRED")
+            self.assertEqual(cli("reviewer-check", payload=[], expected=1)["error"], "INPUT_OBJECT_REQUIRED")
+            self.assertFalse(cli("reviewer-check", payload=request)["eligible"])
+            denied = cli("reviewer-check", payload={**request, "by": {"id": "worker", "kind": "agent"}})
+            self.assertFalse(denied["eligible"])
+            self.assertEqual(denied["reason"], "REVIEWER_NOT_INDEPENDENT")
+            request["by"] = {"id": "reviewer", "kind": "agent"}
+            eligible = cli("reviewer-check", payload=request)
+            self.assertTrue(eligible["eligible"])
+            self.assertEqual(eligible["revision"], reported["revision"])
+            self.assertEqual(before, {p: p.read_bytes() for p in instance.rglob("*") if p.is_file()})
             data = assessment("acceptance", candidate_version="v1", contract_version=1, by={"id": "reviewer", "kind": "agent"},
                               checks={"works": {"status": "passed", "evidence": ["artifacts/proof.json"]}})
             apply({"op": "assess", "task_id": "a", "phase": "acceptance", "assessment": data}, {"op": "accept", "task_id": "a"})
+            self.assertFalse(cli("reviewer-check", payload=request)["eligible"])
             self.assertTrue(cli("check")["ok"])
             self.assertEqual(cli("stats", expected=1)["error"], "ESTIMATES_DISABLED")
             self.assertEqual(cli("sync", expected=1)["error"], "FEISHU_DISABLED")

@@ -26,7 +26,7 @@
 
 `actor.kind: human`、`--human` 和 `approval` 是宿主转述真实授权的来源记录，不是鉴权凭据。Agent 禁止自填人类授权来绕过策略。系统权限和用户原始限制始终优先。
 
-任务状态为 ready / doing / awaiting_acceptance / accepted / failed / cancelled。等待决策、依赖或工具记入 `blocked_reason`，不伪造完成。失败和取消均保存成果引用，不自动 stash、reset 或删除文件。
+任务状态为 ready / doing / awaiting_acceptance / accepted / failed / cancelled。未通过的决策可留下 `blocked_reason`。需要停止推进时使用[暂停操作](pauses.md)，保留当前任务状态。失败和取消均保存成果引用，不自动 stash、reset 或删除文件。
 
 开工前建立合同 `contract: {goal, checks: [{id, description, required?}]}`。默认每项必验。可选项须在实现前明确；环境缺失时记录 unknown/not_run。`assess` 的 feasibility 与 acceptance 分开，后者必须带当前 `candidate_version`、`contract_version` 和 `checks: {检查ID: {status, evidence}}`。必验项仅在 status=passed 且有证据时通过。
 
@@ -36,7 +36,7 @@
 
 工作流策略由普通任务继承。任务 `policy` 覆盖和 `set_policy` 写入来源及版本，不污染其他任务。提高自治程度、降低门槛、提高风险上限、增加重试或取消独立验收须真实人类批准。
 
-方向判断用单独的 `assess_direction` 命令写入 direction 日志，记录候选路线和理由。随后 `apply_direction` 在 tasks 日志引用评估 ID；按当前模式决策。方向记录不能修改用户目标或扩大授权。
+方向判断用单独的 `assess_direction` 命令写入 direction 日志，记录候选路线和理由。随后 `apply_direction` 在 tasks 日志引用评估 ID，按当前模式决策。方向记录不能修改用户目标或扩大授权。需要每次采用路线前都有明确通过依据，或禁止子任务调高指定数值时，启用[工作流约束](constraints.md)。
 
 ## 增加阻断条件前
 

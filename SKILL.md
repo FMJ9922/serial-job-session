@@ -18,6 +18,9 @@ metadata:
 - 创建工作流、权限与验收：[治理](references/governance.md)。只问用户尚未明确的选择：三种决策模式、条件自治参数、失败处置、估分计时和飞书开关。模式没有默认值，不能代人确认。
 - 向人类汇报的时机、格式与反例：[汇报](references/reporting.md)。创建前、建任务、开工、派工、验收/失败、恢复和收口都要用。
 - 命令、事件及故障恢复：[运行协议](references/runtime.md)。先按明确实例或 route_key 定位，不扫描全部实例。
+- 暂停或恢复推进时读[暂停与解除](references/pauses.md)。新 `block` 会暂停任务及其子任务，须逐项解除。暂停期间可以对账，不能推进候选或验收。
+- 派发验收前用 [reviewer-check](references/review.md) 核对真实主体、合同、候选和复验来源。身份由宿主确认。
+- 需要强制方向通过或限制下级参数时，按[可选约束](references/constraints.md) 配置工作流策略。
 - 派工、复用或恢复 agent：[角色](references/agents.md)。只加载当前角色与任务上下文。
 - 复杂任务需要拆解：[嵌套](references/nesting.md)。内置父子任务，共用同一实例。
 - 用户启用估分计时后：[估分计时](references/estimates.md)。关闭时不加载、不采集。

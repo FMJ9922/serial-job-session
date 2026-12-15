@@ -114,7 +114,8 @@ def _read_library(path):
 
 
 def stats(instance, state, *, append_library=False, dry_run=False):
-    from sjs_store import file_lock, _append
+    from sjs_store import file_lock, load_snapshot, private_dir, _append
+    from sjs_pauses import active_pauses, require_unpaused
     cfg = state["config"]
     require(cfg["modules"]["estimates"], "ESTIMATES_DISABLED")
     path = (Path(cfg["workspace"]) / cfg["estimates"]["library"]).resolve()
@@ -125,7 +126,7 @@ def stats(instance, state, *, append_library=False, dry_run=False):
         events, latest = _read_library(path)
         appended = 0
         for row in measurements:
-            if not row["eligible"]:
+            if not row["eligible"] or active_pauses(state, state["tasks"][row["task_id"]]):
                 continue
             key = cfg["instance_id"] + "/" + row["task_id"]
             event = {"schema": "sjs-estimate/v5", "key": key, "instance_id": cfg["instance_id"], **row}
@@ -148,7 +149,8 @@ def stats(instance, state, *, append_library=False, dry_run=False):
             values = group["eligible"]
             summary[key] = {"count": group["count"], "eligible": len(values), "untracked": group["untracked"],
                             "mean_hours": statistics.fmean(values) if values else None, "p70_hours": percentile(values, .7)}
-        ratios = [r["ai_net_hours"] / r["estimate_hours"] for r in latest.values() if r.get("estimate_hours", 0) > 0]
+        ratios = [r["ai_net_hours"] / r["estimate_hours"] for r in latest.values()
+                  if number(r.get("estimate_hours")) and r["estimate_hours"] > 0]
         # Same log-space prior shrinkage as the original calibration algorithm.
         ratio = statistics.median(ratios) if ratios else 1
         factor = math.exp(len(ratios) / (len(ratios) + 4) * math.log(ratio)) if ratio > 0 else 1
@@ -156,7 +158,11 @@ def stats(instance, state, *, append_library=False, dry_run=False):
                 "library_latest_count": len(latest), "library_appended": appended, "dry_run": dry_run,
                 "calibration_factor": round(factor, 4), "note": "Per-task effort; do not sum nested parent and child wall intervals."}
     if append_library and not dry_run:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with file_lock(path.with_suffix(".lock")):
-            return report(True)
+        with file_lock(private_dir(instance) / "writer.lock"):
+            current = load_snapshot(instance)
+            require(current["revision"] == state["revision"], "REVISION_CONFLICT", actual=current["revision"])
+            require_unpaused(current)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with file_lock(path.with_suffix(".lock")):
+                return report(True)
     return report(False)

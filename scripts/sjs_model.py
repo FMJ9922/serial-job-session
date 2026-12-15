@@ -4,8 +4,11 @@ from __future__ import annotations
 import copy
 from datetime import datetime, timezone
 
-from sjs_config import (RISKS, SJSError, clean, digest, effective_policy, human,
-                        merge, number, policy_errors, require, within)
+from sjs_config import (RISKS, WORKFLOW_ONLY_POLICY, SJSError, capped_value, clean,
+                        digest, effective_policy, human, merge, number,
+                        parameter_constraints, policy_errors, require, within)
+from sjs_pauses import PAUSE_CONTROLS, RECORD_ONLY, change_pause, require_unpaused
+from sjs_review import REVIEW_SCHEMA, recorded_reviewer, report_contributors, require_reviewer, valid_id
 
 STATUSES = ("ready", "doing", "awaiting_acceptance", "accepted", "failed", "cancelled")
 TERMINAL = {"accepted", "failed", "cancelled"}
@@ -45,6 +48,12 @@ def assessment(value, phase, actor, task=None):
 
 
 def decision(policy, phase, evaluated, actor, approval=None):
+    if phase == "direction" and policy.get("direction_must_pass"):
+        if not evaluated or evaluated.get("conclusion") != "pass":
+            return {"allowed": False, "reason": "direction_not_passed"}
+        if not any(isinstance(ref, str) and ref.strip() or isinstance(ref, dict) and ref
+                   for ref in evaluated.get("evidence", [])):
+            return {"allowed": False, "reason": "evidence_missing"}
     if human(actor, approval):
         return {"allowed": True, "by": "human", "source": approval or actor["id"]}
     mode = policy["mode"]
@@ -82,19 +91,30 @@ def ancestors(state, task):
     return chain
 
 
-def _validate_policy_change(base, updates, actor, approval):
+def _validate_policy_change(base, updates, actor, approval, *, task_scope=False):
+    require(isinstance(updates, dict), "INVALID_POLICY")
+    require(not task_scope or WORKFLOW_ONLY_POLICY.isdisjoint(updates), "WORKFLOW_POLICY_ONLY")
     combined = merge(base, updates)
     require(not policy_errors(combined), "INVALID_POLICY", fields=policy_errors(combined))
     if not human(actor, approval):
         rank = {"manual": 0, "conditional": 1, "full_ai": 2}
         relaxed = rank[combined["mode"]] > rank[base["mode"]]
         relaxed |= base.get("independent_review", True) and not combined["independent_review"]
+        relaxed |= base.get("direction_must_pass", False) and not combined.get("direction_must_pass")
+        relaxed |= not set(base.get("capped_parameters", [])).issubset(combined.get("capped_parameters", []))
         if base["mode"] == combined["mode"] == "conditional":
             relaxed |= RISKS[combined["risk_ceiling"]] > RISKS[base["risk_ceiling"]]
             relaxed |= any(combined["thresholds"][k] < base["thresholds"][k] for k in base["thresholds"])
         relaxed |= combined["max_retries"] > base["max_retries"]
         require(not relaxed, "POLICY_RELAXATION_REQUIRES_HUMAN")
     return combined
+
+
+def _validate_existing_caps(cfg, tasks):
+    if cfg["policy"].get("capped_parameters"):
+        parameter_constraints(cfg)
+        for task in tasks.values():
+            parameter_constraints(cfg, task, tasks)
 
 
 def _validate_contract(contract):
@@ -173,10 +193,22 @@ def reduce_command(state, command, *, replay=False):
     operations = command["operations"]
     actor, now, seq = command["actor"], command["at"], command["seq"]
     outcomes = []
-    for op in operations:
+    for index, op in enumerate(operations):
         name = op.get("op")
         cfg = result["config"]
         task = result["tasks"].get(op.get("task_id"))
+        if not replay:
+            if name == "block":
+                # Persist an explicit pause. Old block events have no such semantics.
+                require(task is not None, "TASK_NOT_ACTIVE")
+                require(op.get("reason"), "REASON_REQUIRED")
+                op["op"] = name = "pause"
+                op.setdefault("pause_id", f"block-{seq}-{index}")
+                op.setdefault("source", command["command_id"])
+                op.setdefault("resume_when", "Confirm the recorded blocker is resolved")
+            if name not in RECORD_ONLY and name not in PAUSE_CONTROLS:
+                target = result["tasks"].get(op.get("parent_id")) if name == "create" else task
+                require_unpaused(result, target)
         if name == "initialize":
             if not replay:
                 require(result["revision"] == 0, "ALREADY_INITIALIZED")
@@ -195,8 +227,9 @@ def reduce_command(state, command, *, replay=False):
                     require(parent.get("nesting_authorized"), "NESTING_NOT_AUTHORIZED")
                     require(len(ancestors(result, parent)) + 1 <= cfg["limits"]["max_depth"], "DEPTH_LIMIT")
                     require(sum(t.get("parent_id") == parent["id"] for t in result["tasks"].values()) < cfg["limits"]["max_children"], "CHILD_LIMIT")
-                if policy:
-                    _validate_policy_change(effective_policy(cfg, parent, result["tasks"]), policy, actor, op.get("approval"))
+                if "policy" in op:
+                    _validate_policy_change(effective_policy(cfg, parent, result["tasks"]), policy,
+                                            actor, op.get("approval"), task_scope=True)
                 require(isinstance(op.get("parameters", {}), dict), "INVALID_PARAMETERS")
             scopes = parent if parent else cfg["authorization"]
             task = {"id": key, "title": op.get("title", op["contract"]["goal"]),
@@ -215,6 +248,7 @@ def reduce_command(state, command, *, replay=False):
             if not replay:
                 _check_scope(cfg, task, parent)
                 require(isinstance(task["required"], bool), "INVALID_REQUIRED_FLAG")
+                parameter_constraints(cfg, {**task, "parameters": op.get("parameters", {})}, result["tasks"])
             result["tasks"][key] = task
         elif name == "assess":
             if not replay:
@@ -224,17 +258,23 @@ def reduce_command(state, command, *, replay=False):
             data = assessment(op["assessment"], phase, actor, task) if not replay else copy.deepcopy(op["assessment"])
             if not replay:
                 require(data["id"] not in task["used_assessment_ids"], "ASSESSMENT_ID_REUSED")
-                if "contract_version" in op["assessment"]:
-                    require(op["assessment"]["contract_version"] == task["contract_version"], "STALE_CONTRACT")
+                op.pop("reuse_contributors", None)
                 if phase == "acceptance":
-                    require(task["candidate"] and data.get("candidate_version") == task["candidate"]["version"], "STALE_CANDIDATE")
-                    require(op["assessment"].get("contract_version") == task["contract_version"], "STALE_CONTRACT")
-                    policy = effective_policy(cfg, task, result["tasks"])
-                    if policy["independent_review"]:
-                        require(data["by"]["id"] not in task["contributors"], "REVIEWER_NOT_INDEPENDENT")
-                    if task["attempt"] >= 2:
-                        require(data["by"]["id"] not in task["reviewers"], "FRESH_REVIEWER_REQUIRED")
+                    # Check the submitted identity and version before defaults
+                    # can substitute the controller or the current contract.
+                    extra = require_reviewer(result, task, op["assessment"])
+                    data["review_schema"] = REVIEW_SCHEMA
+                    if extra:
+                        op["reuse_contributors"] = sorted(extra)
+                elif "contract_version" in op["assessment"]:
+                    require(op["assessment"]["contract_version"] == task["contract_version"], "STALE_CONTRACT")
                 op["assessment"] = copy.deepcopy(data)
+            if phase == "acceptance" and data.get("review_schema") == REVIEW_SCHEMA and op.get("reuse_contributors"):
+                task["contributors"] = sorted(set(task["contributors"]).union(op["reuse_contributors"]))
+                pinned = task["candidate"].setdefault("reuse_from", [])
+                for ref in data["reuse_from"]:
+                    if ref not in pinned:
+                        pinned.append(copy.deepcopy(ref))
             task["assessments"][phase] = data
             task["used_assessment_ids"].append(data["id"])
         elif name == "start":
@@ -260,12 +300,15 @@ def reduce_command(state, command, *, replay=False):
                 require(not children, "CHILDREN_NOT_ACCEPTED", children=children)
                 require(op.get("candidate_version") and op["candidate_version"] not in task["candidate_versions"], "CANDIDATE_VERSION_REUSED")
                 require(isinstance(op.get("evidence"), list) and op["evidence"], "CANDIDATE_EVIDENCE_REQUIRED")
-                actor_record(op.get("by", actor))
+                op["contributors"] = sorted(report_contributors(result, task, op, actor))
+                op["review_schema"] = REVIEW_SCHEMA
             contributor = op.get("by", actor)["id"]
             task["contributors"] = sorted(set(task["contributors"]) | {contributor} | set(op.get("contributors", [])))
             task["candidate_versions"].append(op["candidate_version"])
             task["candidate"] = {"version": op["candidate_version"], "contract_version": task["contract_version"],
                                  "evidence": copy.deepcopy(op["evidence"]), "summary": op.get("summary", "")}
+            if op.get("review_schema") == REVIEW_SCHEMA and op.get("reuse_from"):
+                task["candidate"]["reuse_from"] = copy.deepcopy(op["reuse_from"])
             task["assessments"].pop("acceptance", None)
             task.update(status="awaiting_acceptance", blocked_reason=None)
         elif name == "accept":
@@ -274,6 +317,7 @@ def reduce_command(state, command, *, replay=False):
                 require(task is not None and task["status"] == "awaiting_acceptance", "NOT_AWAITING_ACCEPTANCE")
                 require(data is not None, "ACCEPTANCE_ASSESSMENT_REQUIRED")
                 require(data["candidate_version"] == task["candidate"]["version"] and data["contract_version"] == task["contract_version"], "STALE_ACCEPTANCE")
+                require_reviewer(result, task, data, recorded=True)
                 require(data["conclusion"] == "pass", "ACCEPTANCE_NOT_PASSED")
                 checks = data.get("checks", {})
                 for check in task["contract"]["checks"]:
@@ -302,9 +346,11 @@ def reduce_command(state, command, *, replay=False):
             if name == "reject":
                 if not replay:
                     require(task["status"] == "awaiting_acceptance", "NOT_AWAITING_ACCEPTANCE")
-                reviewer = task["assessments"].get("acceptance", {}).get("by", {}).get("id")
-                if reviewer:
-                    task["reviewers"].append(reviewer)
+                reviewer = recorded_reviewer(task["assessments"].get("acceptance", {}))
+                if reviewer.get("id"):
+                    task["reviewers"].append(reviewer["id"])
+                    if reviewer.get("principal_id") and reviewer["principal_id"] != reviewer["id"]:
+                        task["reviewers"].append(reviewer["principal_id"])
                 if task["attempt"] < effective_policy(cfg, task, result["tasks"])["max_retries"]:
                     task.update(status="doing", attempt=task["attempt"] + 1, blocked_reason=None)
                 else:
@@ -361,10 +407,9 @@ def reduce_command(state, command, *, replay=False):
                 require(op.get("summary") and op.get("evidence"), "PATCH_EVIDENCE_REQUIRED")
                 require(not any(k in op for k in ("contract", "candidate_version", "policy", "status")), "PATCH_CANNOT_CHANGE_CONTRACT")
             task["last_patch"] = {"summary": op["summary"], "evidence": op["evidence"], "seq": seq}
-        elif name == "block":
-            if not replay:
-                require(task is not None and task["status"] not in TERMINAL, "TASK_NOT_ACTIVE")
-                require(op.get("reason"), "REASON_REQUIRED")
+        elif name in {"pause", "release_pause"}:
+            outcomes.append(change_pause(result, op, actor, seq, replay=replay))
+        elif name == "block":  # Historical v5 advisory, replay only.
             task["blocked_reason"] = op["reason"]
         elif name == "progress":
             if not replay:
@@ -377,7 +422,8 @@ def reduce_command(state, command, *, replay=False):
         elif name == "set_policy":
             base = effective_policy(cfg, task, result["tasks"])
             if not replay:
-                _validate_policy_change(base, op["policy"], actor, op.get("approval"))
+                require("task_id" not in op or task is not None, "TASK_NOT_FOUND")
+                _validate_policy_change(base, op.get("policy"), actor, op.get("approval"), task_scope=task is not None)
             if task:
                 task["policy"] = merge(task["policy"], op["policy"])
                 task["policy_source"] = op.get("approval") or actor
@@ -385,6 +431,8 @@ def reduce_command(state, command, *, replay=False):
             else:
                 cfg["policy"] = merge(cfg["policy"], op["policy"])
                 cfg["policy_revision"] = seq
+                if not replay and "capped_parameters" in op["policy"]:
+                    _validate_existing_caps(cfg, result["tasks"])
         elif name == "nest":
             if not replay:
                 require(task is not None and task["status"] == "doing", "TASK_NOT_DOING")
@@ -416,10 +464,14 @@ def reduce_command(state, command, *, replay=False):
             slot = op.get("slot")
             if not replay:
                 require(slot and op.get("role") in ROLES and op.get("domain") and op.get("handle") and op.get("host_session"), "ROLE_BINDING_REQUIRED")
+                require("principal_id" not in op or valid_id(op["principal_id"]), "INVALID_PRINCIPAL_ID")
+                op["review_schema"] = REVIEW_SCHEMA
                 if cfg.get("budget", {}).get("max_active_agents") is not None:
                     active = sum(v["status"] == "active" and k != slot for k, v in result["roles"].items())
                     require(active < cfg["budget"]["max_active_agents"], "AGENT_BUDGET_EXHAUSTED")
             result["roles"][slot] = {k: op[k] for k in ("role", "domain", "handle", "host_session")}
+            if op.get("review_schema") == REVIEW_SCHEMA and "principal_id" in op:
+                result["roles"][slot]["principal_id"] = op["principal_id"]
             result["roles"][slot].update(status="active", definition_version=1, seq=seq)
         elif name == "set_overrides":
             if not replay:
@@ -429,11 +481,19 @@ def reduce_command(state, command, *, replay=False):
             else:
                 cfg["overrides"] = copy.deepcopy(op["overrides"])
         elif name == "set_parameters":
-            if not replay:
-                require(isinstance(op.get("parameters"), dict) and op.get("reason"), "INVALID_PARAMETERS")
             target = task if task is not None else cfg
+            if not replay:
+                require("task_id" not in op or task is not None, "TASK_NOT_FOUND")
+                require(isinstance(op.get("parameters"), dict) and op.get("reason"), "INVALID_PARAMETERS")
+                for pointer in cfg["policy"].get("capped_parameters", []):
+                    updated = capped_value(op["parameters"], pointer)
+                    previous = capped_value(target.get("parameters", {}), pointer)
+                    if updated is not None and previous is not None and updated > previous:
+                        require(human(actor, op.get("approval")), "POLICY_RELAXATION_REQUIRES_HUMAN", pointer=pointer)
             target["parameters"] = merge(target.get("parameters", {}), clean(op["parameters"]))
             target["parameters_revision"] = seq
+            if not replay:
+                _validate_existing_caps(cfg, result["tasks"])
         elif name == "invalidate_role":
             if not replay:
                 require(op.get("slot") in result["roles"] and op.get("reason"), "ROLE_NOT_FOUND")
@@ -482,6 +542,13 @@ def reduce_command(state, command, *, replay=False):
             result["halted"] = False
         else:
             raise SJSError("UNKNOWN_OPERATION", operation=name)
+        if not replay and name in {"accept", "reject", "fail", "cancel"}:
+            # A parent close or a required sibling failure may cancel a paused
+            # branch indirectly. Reject the whole uncommitted envelope.
+            for pause in result.get("pauses", {}).values():
+                owner = result["tasks"].get(pause["task_id"])
+                if owner and owner["status"] in TERMINAL:
+                    require_unpaused(result, owner)
         if task is not None:
             task["revision"] = seq
             task["updated_at"] = now

@@ -37,6 +37,7 @@ EXCLUDED_NAMES = {
 }
 EXCLUDED_DIRS = {
     "Test",
+    "docs",  # Editorial material, not shipped with the installed skill.
     ".git",
     ".github",
     "output",

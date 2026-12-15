@@ -314,6 +314,7 @@ test('the tool schema exposes every v5 subcommand and the shared options', () =>
     'init',
     'context',
     'context-budget',
+    'reviewer-check',
     'start',
     'apply',
     'handoff',
@@ -336,6 +337,8 @@ test('the tool schema exposes every v5 subcommand and the shared options', () =>
     ['--view', 'full', '--pointer', '/task/contract', 'context'])
   assert.deepEqual(buildArgs({ command: 'context-budget', threadId: 'thread-1', contextLimit: 1000, taskOutputTokens: 20 }, false),
     ['--thread-id', 'thread-1', '--context-limit', '1000', '--task-output-tokens', '20', 'context-budget'])
+  assert.deepEqual(buildArgs({ command: 'reviewer-check', instance: 'workflows/demo' }, true),
+    ['--instance', 'workflows/demo', '--input', '-', 'reviewer-check'])
 })
 
 test('argv puts options before the subcommand and maps booleans to flags', () => {
@@ -511,6 +514,11 @@ test('call titles are human-readable', () => {
   assert.equal(describeCall({ command: 'init', dryRun: true }), 'sjs init · 预检创建')
   assert.equal(describeCall({ command: 'start', taskId: '1' }), 'sjs start · 任务 1')
   assert.equal(describeCall({ command: 'context' }), 'sjs context · 读取当前任务')
+  assert.equal(describeCall({ command: 'reviewer-check', input: { task_id: 'T' } }), 'sjs reviewer-check · 查询任务 T 的复核资格')
+  assert.equal(
+    describeCall({ command: 'apply', input: { operations: [{ op: 'pause' }, { op: 'release_pause' }] } }),
+    'sjs apply · 暂停 · 解除暂停',
+  )
   assert.equal(
     describeCall({ command: 'apply', input: { operations: [{ op: 'create', title: '修复界面' }] } }),
     'sjs apply · 创建「修复界面」',
@@ -525,6 +533,8 @@ test('call titles are human-readable', () => {
 })
 
 test('report reminders skip duplicates and progress-only applies', () => {
+  assert.match(reportReminder({ command: 'reviewer-check' }, { data: { eligible: false } }), /暂勿派工/)
+  assert.equal(reportReminder({ command: 'reviewer-check' }, { data: { eligible: true } }), '')
   assert.equal(reportReminder({ command: 'apply', input: { operations: [{ op: 'progress' }] } }, { data: {} }), '')
   assert.equal(reportReminder({ command: 'apply', input: { operations: [{ op: 'create' }] } }, { data: { duplicate: true } }), '')
   assert.ok(
@@ -546,6 +556,13 @@ test('report reminders skip duplicates and progress-only applies', () => {
 test('failure text carries targeted reporting guidance', () => {
   assert.ok(buildFailureText({ command: 'init' }, { code: 1, detail: 'DECISIONS_REQUIRED' }).includes('逐项问'))
   assert.ok(buildFailureText({ command: 'apply' }, { code: 1, detail: 'TEMPLATE_CHANGED' }).includes('rebind'))
+  for (const detail of ['PAUSE_ACTIVE', 'PAUSE_RELEASE_FORBIDDEN', 'PAUSE_NOT_ACTIVE', 'STALE_PAUSE', 'PAUSE_ID_REUSED']) {
+    assert.match(buildFailureText({ command: 'apply' }, { code: 1, detail }), /有权者/)
+  }
+  for (const detail of ['REVIEWER_NOT_INDEPENDENT', 'FRESH_REVIEWER_REQUIRED']) {
+    assert.match(buildFailureText({ command: 'apply' }, { code: 1, detail }), /reviewer-check/)
+  }
+  assert.match(buildFailureText({ command: 'apply' }, { code: 1, detail: 'PARAMETER_CAP_EXCEEDED' }), /上限/)
   assert.ok(
     buildFailureText({ command: 'apply' }, { timedOut: true, timeoutMs: 120_000, cwd: 'x' }).includes('结果未知'),
   )

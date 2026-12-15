@@ -56,6 +56,14 @@ At creation, ask only for missing choices: manual / conditional / full AI; condi
 
 Examples: [manual](examples/manual.json), [conditional](examples/conditional.json), [full AI](examples/full-ai.json). Their paths, thresholds and budgets are examples, not universal authorization. Host routing must explicitly invoke the skill; see [installation](INSTALL.md).
 
+## Pauses and review in 5.4
+
+- [Pause a workflow or task branch](references/pauses.md) with `pause` and clear each hold with `release_pause`. New `block` operations also prevent start and acceptance. Historical notes keep their original meaning.
+- Run [`reviewer-check`](references/review.md) before assigning a reviewer. Include an explicit `by` in acceptance assessments and pin reused work with `reuse_from`.
+- [Workflow constraints](references/constraints.md) can require a passing direction assessment and cap selected numeric parameters. Existing decision and parameter defaults remain in effect unless enabled.
+
+Existing v5 instances support read-only inspection. Review the changes and [rebind the template](INSTALL.md) before writing.
+
 ## Install as a DSH (DeepSeek Harness) bundle
 
 This repository is also a **DSH bundle**. When installed it registers `SKILL.md` as the Harness skill `serial-job-session` (the repository root stays its resource base) and adds an `sjs` tool that runs `scripts/sjs.py` inside the calling session's working directory, so callers never deal with the checkout path or the interpreter location. Every daily subcommand — `init`, `context`, `start`, `apply`, `check`, `recover` and the rest — is reachable through that one tool.
