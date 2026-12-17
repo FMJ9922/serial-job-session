@@ -1,150 +1,115 @@
-[简体中文](README.md) | English
+[简体中文](https://github.com/FMJ9922/serial-job-session/blob/main/README.md) · English　|　[GitHub](https://github.com/FMJ9922/serial-job-session) · [npm](https://www.npmjs.com/package/dsh-serial-job-session) · [Releases](https://github.com/FMJ9922/serial-job-session/releases)
 
-# serial-job-session v6
+# serial-job-session
 
-**An AI-assisted orchestration protocol for commercial work that spans days and weeks.**
+**A workflow for AI coding agents to run long projects within agreed limits, correct course, resume across sessions, and verify results independently.**
 
-Keep sustained AI work aligned with its goals and acceptance criteria. **Persist the key facts, make handoffs traceable, and reduce dependence on chat memory and context compaction.**
+Use it for refactors, migrations and batches of fixes that span multiple sessions. If yesterday’s build passed, the next person can still see that nobody has checked the sample data in a browser and that work must stop before publishing. Quick questions and one-off edits rarely need this workflow.
 
-Once work outgrows one agent's context, people often have to keep splitting tasks, repeating background, coordinating executors, and checking whether “done” still means what it meant before several rounds of rework. serial-job-session helps AI assist with that orchestration: goals, task contracts, candidate versions, reviews, failures and next steps live in the project. A resumed session reads the current state, follows dependencies and evaluates work against agreed criteria.
+## Start with one deliverable
 
-One lead handles direction and independent review. One worker stays with each deliverable from investigation to testing. The user sets scope, stopping points and approval requirements.
+After installing the skill, try this request in your coding assistant. Adjust the permissions to match your project.
 
-## Who it is for
+> Use $serial-job-session with the route key preview. Deliver a local preview that displays the sample list in a browser. Use only the shell, within src and artifacts. Ask before switching approaches or adding a paid service. Report at milestones and stop before publishing. Never deploy to production.
 
-People already using AI for commercial work that spans days or weeks: iterative development, ongoing refactors, system migrations, and engineering efforts involving multiple people or agents. People and teams supply goals, domain knowledge and success criteria; AI uses the protocol to assist with decomposition, orchestration, execution and review.
+**One card covers one independently verifiable result.** Investigation, implementation, self-checks and evidence collection all belong on the local preview card. In a new session, say **“preview：resume the local preview and tell me what remains unverified.”** The host must explicitly invoke the skill or forward `route_key：intent` requests.
 
-In agile development, an iteration goal can be broken into dependent, independently verifiable tasks, with routes adjusted as new evidence appears. Task records carry facts across handoffs; existing backlog, sprint and team collaboration tools retain their own roles.
+| What happens | Who acts next |
+| --- | --- |
+| You specify the goal, budget and limits. | The lead checks feasibility and records two requirements. The build must pass and the browser must show the sample rows. |
+| The build passes but the page is blank. | The executing agent saves the build log and investigates data loading. The display check stays open. |
+| The same error recurs and a hosted service looks promising. | The lead revisits the cause and alternatives. This project requires your approval to change course or add a paid service. |
+| The page works and the agent submits a candidate. | An eligible reviewer verifies the current build and the rendered page. Both checks need evidence before acceptance. Work stops before publishing. |
 
-## What it focuses on preserving
+## How v6 divides the work
 
-1. **Acceptance criteria remain effective across attempts.** Reviews bind to contract and candidate versions; a new candidate cannot reuse an old acceptance. A failed or unknown mandatory check, or one without an evidence reference, cannot be outweighed by a high score. Removing or changing an existing mandatory check requires a recorded real human approval and invalidates the old candidate and assessments.
-2. **A different session or executor has a recorded basis for continuing.** Proposals, work in progress, candidates, accepted work and failures have distinct states. Append-only records retain history; `context` / `handoff` supplies the current contract, dependencies, feedback and next steps. Handoffs do not depend solely on a compacted chat summary.
-3. **Reporting is configurable.** Choose minimal, milestone or detailed updates. Approval boundaries stay in force.
-4. **Evidence risks are visible.** The lead decides whether to pause or retest. Existing pauses remain in force.
-5. **Validated methods can be reused.** A shared skill holds methods; instances hold parameters and facts. Lessons carry evidence references, and method upgrades require explicit adoption. Projects do not need to copy the entire framework or repeat every rule at each handoff.
-
-### A concrete example
-
-A two-week system migration requires preserved behavior, regression tests and validation in the real environment. If the original approach fails, AI can assess an alternative and reorder tasks; real-environment validation must still be explicitly carried into subsequent contracts. A new candidate with passing unit tests but an unknown mandatory environment check cannot be accepted as complete. That gap remains visible after a session change.
-
-### How it fits with planning and multi-agent dispatch
-
-Planning tools help decide what to do next; dispatch tools call models and executors. This protocol focuses on maintaining goals, contracts, versions, dependencies, decisions and handoff records throughout execution. It can work alongside the host's existing planning and collaboration tools. Model selection, agent creation and tool execution are provided by the host; no fixed combination of stronger and weaker models is required.
-
-These are this project's design priorities, not claims of market exclusivity. Workflows with equivalent mechanisms should be compared on usability and delivery outcomes in real tasks.
-
-### Limits of the promise
-
-- The CLI checks versions, task states, dependencies, recorded reviewer identities and mandatory check results. It does not establish that evidence is genuine, tests are sufficient, criteria are correct, or a replan semantically covers every original obligation. Actual deliverables still need tests, independent review and domain judgment.
-- Authorization and role identities are source declarations, not security authentication or an OS sandbox. Logs are not a tamper-proof audit system. Reliability depends on truthful host records and appending events through public operations.
-- Reporting, handoffs and obligation carryover include instructions agents must follow; compliance is not guaranteed across hosts or models. Lessons need judgment and maintenance. No automatic learning, zero-drift guarantee or fixed token/labor savings are promised.
-
-Small one-shot tasks usually do not need this process. It becomes more useful when repeated handoffs, course corrections and verification are already a substantial part of the work.
-
-## Quick start
-
-Python 3.11+, standard library only. Install in your host's skill directory; instances must live outside the skill. Review and edit an example configuration before using it:
-
-```bash
-python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/autonomous.json --dry-run
-python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/autonomous.json
-python scripts/sjs.py context --view recovery --instance <project>/.cursor/workflows/demo
+```mermaid
+flowchart TD
+    U["User · goal, permissions and stopping point"] --> L["Lead · choose the approach and keep the record"]
+    L --> W["Executing agent · implement and test"]
+    W -->|Repeated failures or conflicting evidence| L
+    W -->|Current candidate and evidence| R["Lead or another eligible independent reviewer"]
+    R -->|Identify unmet requirements| W
+    R -->|All required checks pass| A["Accept and respect the stopping point"]
 ```
 
-Confirm the scope, tools, stop conditions and required approvals. Optional integrations stay off until requested.
+The same agent normally works through delivery. The lead revisits the approach when events warrant it and brings in help as needed. If the lead contributed to the implementation, another eligible reviewer must verify it. A new candidate requires a fresh review. If previously accepted evidence goes stale, `flag_risk` records the risk. The lead decides whether to rerun affected checks or [pause work](references/pauses.md).
 
-See the [example](examples/autonomous.json) and [migration instructions](INSTALL.md).
+## Choose an entry point
 
-## Pauses and review
+The runtime uses **Python 3.11+** and its standard library. Pick one integration or try the CLI on its own.
 
-- [Pause a workflow or task branch](references/pauses.md) with `pause` and clear each hold with `release_pause`. New `block` operations also prevent start and acceptance. Historical notes keep their original meaning.
-- Run [`reviewer-check`](references/review.md) before assigning a reviewer. Include an explicit `by` in acceptance assessments and pin reused work with `reuse_from`.
-- [Workflow constraints](references/constraints.md) can require a passing direction assessment and cap selected numeric parameters. Existing decision and parameter defaults remain in effect unless enabled.
-
-Use `migrate --instance OLD --target NEW --dry-run` to inspect changes before confirming a v5 migration. Keep the original for rollback.
-
-## Install as a DSH (DeepSeek Harness) bundle
-
-This repository is also a **DSH bundle**. When installed it registers `SKILL.md` as the Harness skill `serial-job-session` (the repository root stays its resource base) and adds an `sjs` tool that runs `scripts/sjs.py` inside the calling session's working directory, so callers never deal with the checkout path or the interpreter location. Every daily subcommand — `init`, `context`, `start`, `apply`, `check`, `recover` and the rest — is reachable through that one tool.
-
-Pick one installation (do not mix them):
-
-- Local directory, for development and live edits: `dsh plugin add <absolute path of this repository>`, or have an agent call `plugin_manager` `install_bundle` with that path as `target`.
-- From GitHub: `dsh plugin add github:FMJ9922/serial-job-session`.
-
-After installation the Plugins page lists **Serial Job Session**, new sessions advertise `serial-job-session`, the `sjs` tool is available, and Settings gains a **Serial Jobs** page for the plugin's parameters (below). Python 3.11+ is required; set `SJS_PYTHON` when `python` is not on `PATH`, and `SJS_TIMEOUT_MS` to change the per-call timeout (default 120000 ms).
-
-Version note: from 5.2.0 on, `VERSION` (skill protocol) and `package.json`'s `version` (plugin) share one number. Template identity has two layers: `integrity` covers every installed file (including `VERSION`), while `method` tracks only shared-method files. A version bump alone no longer reports `TEMPLATE_CHANGED` for existing instances; a method-file change still requires the rebind described in INSTALL.
-
-### Reporting cadence
-
-Use `policy.reporting` to choose minimal, milestones (default) or detailed updates. Follow the CLI reporting decision and user instructions.
-
-DSH installation and usage details: [dsh/INTRO.en.md](dsh/INTRO.en.md) ([中文](dsh/INTRO.md)).
-
-### Parameter panel (Web UI)
-
-Settings → **Serial Jobs** (`settings.section`) edits the plugin's own runtime parameters. A save applies to the next `sjs` call without restarting the Harness:
-
-| Parameter | Meaning |
-|---|---|
-| Python interpreter | Empty means auto-detect. Precedence: `SJS_PYTHON` → this setting → `python` / `python3` / `py`. |
-| Call timeout (ms) | 1000–600000; `SJS_TIMEOUT_MS` wins over this setting. |
-| Extra CLI arguments | One per line, appended to every `sjs` invocation (for example `--append-library`). |
-
-The page also offers **Check environment** (probe the interpreter version and that the CLI starts) and read-only facts: repository, CLI path, skill name, settings file, version and a summary of the shared `defaults.json`. Parameters live in `serial-job-session.json` under `$DSH_HOME` (default `~/.dsh`) and travel through the bundle's own JSON API: `GET /serial-job-session/api/state`, `POST /serial-job-session/api/settings`, `POST /serial-job-session/api/probe` (same-origin only, JSON body required).
-
-Project settings stay in the workflow. The panel configures the runtime.
-
-Two differences from a plain skill install:
-
-1. **Do not also copy or clone this repository into `~/.dsh/skills` or a project `.dsh/skills`.** A same-named filesystem entry shadows the bundle registration — measured here: the filesystem copy registered first, won the name, and shipped `disable-model-invocation: true`, so the model catalog never saw the skill. Keep exactly one installation.
-
-When running the CLI by hand, save an `--input` JSON as **UTF-8 without BOM**: Windows Notepad and PowerShell's `Set-Content -Encoding utf8` add a BOM, and the CLI then reports `Unexpected UTF-8 BOM`. The simplest route is `--input -` over stdin, which the plugin's `sjs` tool already uses.
-
-On a cp936 console, Python decodes piped stdin as GBK, so a Chinese payload fails with `surrogates not allowed`. The plugin's `sjs` tool forces `PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8` for every Python child and is unaffected; when running `--input -` by hand, set those two variables or pass a UTF-8 file instead.
-2. The bundle is glue only: `dsh/index.js` (Host half: skill, `sjs` tool, settings file and JSON API), `dsh/client.js` (parameter panel), `dsh/cordis.patch.yml` (inserted row), `dsh/locale/{en,zh}.json` and `dsh/icon.svg` (Plugins page), and `dsh/plugin.test.mjs` (offline checks via `node --test dsh/plugin.test.mjs`). `scripts/`, `references/` and `schemas/` stay the single source of truth.
-
-The registration permits on-demand model loading (`invocation.modelInvocable: true`). That intentionally relaxes the `disable-model-invocation: true` written for filesystem hosts, because the Harness catalog *is* its on-demand loading path, and the entry description already restricts use to an explicit name, a `route_key：意图` phrase, or an already-bound workflow.
-
-Maintenance note: `check_skill_integrity.py` excludes `dsh/`, `node_modules/` and the root `package.json` from the skill-text baseline, so bundle packaging never counts as skill content.
-
-## Instance layout
-
-```text
-demo/
-  run.json
-  state.json
-  records/
-    tasks-000001.jsonl
-    direction-000001.jsonl
-```
-
-The creation configuration is immutable. Later policy changes are events. Logs are authoritative; the snapshot is disposable. Optional artifacts/ and overrides/ stay flat, at most two file levels deep. Nested task IDs never create nested instances or duplicate the framework.
-
-The task log rolls after 20 completed top-level tasks or 512 KiB; the direction log after 20 records or 512 KiB. Limits are configurable. Corrections append to the current segment. Warm context reads the snapshot and new records, not sealed history or evidence contents.
-
-## Behavior
-
-Autonomous work follows the authorized scope and the explicit approval list. A score cannot waive required checks. After three unsuccessful rework rounds by default, preserve results and skip failed dependencies or stop as configured.
-
-Reuse suitable role/domain sessions through the host's existing collaboration tools. Validate handles and refresh role, contract and authorization after compaction. Recreate expired sessions using a bounded handoff. Reviewers cannot review their own implementation; cache savings are measured, not promised.
-
-Nested workflows are built in: two child levels and eight direct children per parent by default, adjustable at creation. All required children must be accepted before the parent. Shared editor resources and the controller event log have one writer.
-
-Estimates/timing and Feishu mirroring are optional. Disabled modules do not collect host data or call remote services. Enabled timing preserves unknowns; Feishu uses idempotent task keys and readback, with retry receipts in the same log.
-
-## Commands and verification
-
-The daily CLI is `scripts/sjs.py`. Read [runtime](references/runtime.md) for commands and [reporting](references/reporting.md) for notification rules.
+- **Skill hosts** — Place the repository in the host’s skills directory or reference [SKILL.md](SKILL.md) in your project rules. See [installation and version pinning](INSTALL.md).
+- **DeepSeek Harness (DSH)** — Run the command below, restart the Harness once and check the environment in **Settings → Serial Jobs**. The plugin includes the skill, the `sjs` tool and a settings panel. See the [DSH guide](https://github.com/FMJ9922/serial-job-session/blob/main/dsh/INTRO.en.md).
 
 ```bash
-python -m unittest discover -s scripts -p "test*.py"
-python -m unittest discover -s Test/serial-job-session -p "test*.py"
+dsh plugin add github:FMJ9922/serial-job-session
+```
+
+### Try one card with the CLI
+
+Start in an empty directory. Check the installation and preview the [sample configuration](examples/autonomous.json). The dry run creates no instance.
+
+```bash
+git clone https://github.com/FMJ9922/serial-job-session.git
+cd serial-job-session
 python scripts/check_skill_integrity.py
+python scripts/sjs.py init --instance ../demo-project/preview-run --input examples/autonomous.json --dry-run
 ```
 
-V6 supports an explicit offline copy from v5. Older versions are unsupported. See [contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md) and [security](SECURITY.md).
+Review the permissions and stopping point before creating the instance. This example stores the instance and route registry in `demo-project` alongside the skill directory. For real work, use your own project path and keep runtime records out of Git.
 
-MIT. Author: 沈劢. Copyright: 北京钛核互动信息技术有限公司. [Credits](CREDITS.md).
+```bash
+python scripts/sjs.py init --instance ../demo-project/preview-run --input examples/autonomous.json
+python scripts/sjs.py context --instance ../demo-project/preview-run
+```
+
+Save the JSON below as `../demo-project/first-task.json` in UTF-8 without a BOM. This example assumes a new instance at revision 1. For real work use the revision returned by `context` and the actual actor’s identity.
+
+```json
+{
+  "command_id": "open-preview-1",
+  "expected_revision": 1,
+  "actor": {"id": "lead", "kind": "agent", "role": "orchestrator"},
+  "operations": [
+    {
+      "op": "create", "task_id": "preview-1", "title": "Local preview",
+      "paths": ["src", "artifacts"], "tools": ["shell"],
+      "contract": {
+        "goal": "Show the sample list in a local browser",
+        "checks": [
+          {"id": "build", "description": "The local build succeeds"},
+          {"id": "list", "description": "The browser displays the sample rows"}
+        ]
+      }
+    },
+    {"op": "start", "task_id": "preview-1"}
+  ]
+}
+```
+
+```bash
+python scripts/sjs.py apply --instance ../demo-project/preview-run --input ../demo-project/first-task.json
+python scripts/sjs.py context --instance ../demo-project/preview-run --view full --task-id preview-1
+```
+
+Check `outcomes` in the `apply` response. The start decision here is `allowed: true` and the full view shows `task.status` as `doing`. Read-only `context` always returns `dispatch.allowed: false` because a query grants no dispatch permission. The host runs the build and browser checks. See the [CLI reference](references/runtime.md) and [independent review](references/review.md) for the remaining steps.
+
+## Handoffs, updates and failures
+
+- **Resume in layers.** `context` and `handoff` return a summary by default. Check stops, risks and outstanding work, then read the contract, permissions and dependencies with `--view full --task-id ID`. Follow evidence references to the originals. Use `check` to replay the append-only logs and `rebuild` to reconstruct the snapshot.
+- **Choose when to hear from the agent.** v6 uses one execution mode, autonomous within your authorization. Set `policy.reporting` to `minimal`, `milestones` (default) or `detailed`. Approval and review requirements stay the same. [Reporting rules](references/reporting.md)
+- **Control concurrency and retries.** `limits.max_parallel` defaults to 1. You can raise it for independent work with separate resources. The default allows three rework rounds after the first implementation. When exhausted, the workflow preserves the work and skips that branch. Tasks that depend on it remain blocked. [Governance](references/governance.md) · [Optional constraints](references/constraints.md)
+- **Extend as needed.** [Agent reuse](references/agents.md) · [Nested tasks](references/nesting.md) · [Estimates and timing](references/estimates.md) · [Feishu sync](references/feishu.md) · [Context budget](references/context-budget.md)
+
+### What the record establishes
+
+The CLI checks declared scope, dependencies, versions, recorded reviewer eligibility and required results. The host schedules agents, runs tools, verifies identities and enforces instructions such as prohibitions and stopping points. Reviewers must inspect the underlying evidence. Path and tool lists provide no OS-level isolation, and the logs are not tamper-proof.
+
+## Upgrading and contributing
+
+**6.0.0 → 6.0.1** updates documentation, descriptions and release metadata. Standard v6 instances keep their existing binding. **v5 → v6** requires an offline preview of inherited settings and one explicit approval to create a separate copy. The original remains intact. Direct migration from v3/v4 is unsupported. [Migration and rollback](INSTALL.md)
+
+[Changelog](CHANGELOG.md) · [Contributing and tests](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+[MIT](LICENSE) · Designed and implemented by [沈劢](CREDITS.md) · © 2026 北京钛核互动信息技术有限公司

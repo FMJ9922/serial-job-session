@@ -1,74 +1,70 @@
-# 串行任务会话（serial-job-session for DSH）
+简体中文 · [English](INTRO.en.md)　|　[项目主页](../README.md) · [npm](https://www.npmjs.com/package/dsh-serial-job-session)
 
-> 从 `5.2.0` 起，插件与 skill 协议共用版本号（`VERSION` 与 `package.json`）。模板身份以 `method`（方法文件）为准，单纯升版本号不会让旧实例报 `TEMPLATE_CHANGED`。
->
-> English: [INTRO.en.md](INTRO.en.md)
+# 串行任务会话 · DeepSeek Harness
 
-**一句话**：把 AI 的长任务变成「有合同、有版本、有证据、可回放」的串行作业流——断会话不丢进度，验收不靠印象。
+**让 AI 编程助手在授权范围内自主推进长期工程，遇到阻碍时复核方向，跨会话恢复进度，并独立核验交付结果。**
 
-## 它解决什么问题
+在 DSH 中，插件注册 `serial-job-session` 技能，提供 `sjs` 工具和「串行任务」设置页。主 Agent 负责方向和验收，执行 Agent 围绕一个独立结果连续实施。项目记录保存在本地，新会话可按口令续接。
 
-| 常见困境 | 本工作流的做法 |
-|---|---|
-| 任务跨会话、跨天就丢了进度 | 进度写进实例文件（追加式日志），不依赖聊天记忆 |
-| agent 默默干活，人不点开就不知道在干什么 | 创建前确认北极星与全部环境；关键节点主动汇报，失败/阻塞不静默 |
-| “做完了”没有证据，评审靠感觉 | 每张任务卡有合同、必验项与证据路径，独立 reviewer 逐项判定 |
-| 返工失控、越做越偏 | 首实现后默认最多返工 3 次；失败保留成果，不阻塞独立任务 |
-| 需要用户决定的动作 | 明确授权路径、工具与必确认清单，按真实批准来源执行 |
-| 多 agent 协作、交接成本高 | 角色会话复用 + 最小交接包；父子任务共用同一实例，不复制框架 |
-| 状态散在聊天记录里，无法审计 | JSONL 日志是唯一事实源，`check` 可重放，`state` 可重建 |
+## 安装并检测环境
 
-## 设计上为什么轻
+准备 Python 3.11+，无需 pip 包。选一个来源安装。使用 GitHub 时执行以下命令。
 
-- **共享方法、实例只存数据**：新建实例只有 4 个文件（`run.json`、`state.json`、两条 JSONL），不复制模板、不生成每张卡的 Markdown。
-- **只追加、不改写**：已提交事件不修改，修订是新事件；失败记录保留。
-- **快照可丢弃**：`state` 只是投影，`check` 校验、`rebuild` 重建。
-- **模块按需加载**：估分计时、飞书镜像默认关闭；关闭时不探活、不访问远端。
-- **一个入口**：`init / context / context-budget / reviewer-check / start / apply / handoff / check / rebuild / recover / stats / sync`。
+```bash
+dsh plugin add github:FMJ9922/serial-job-session
+```
 
-## 优点
+开发时也可以用 `dsh plugin add <仓库绝对路径>` 加载本地目录。同名副本放在 `~/.dsh/skills` 或项目的 `.dsh/skills` 会遮蔽插件注册。首次安装后重启一次 Harness，在 **设置 → 串行任务 → 检测环境** 核对 Python、版本和 CLI 路径。
 
-- **随时可停可续**：`context` 一屏给出目标、授权、当前卡和有限菜单，暂停一周也能接上。
-- **人的决定留痕**：审批带来源；工具调用有幂等 `command_id` 与版本检查。
-- **可验证、可审计**：日志重放 + 模板完整性检查；模板变化会明确报 `TEMPLATE_CHANGED`，不静默改写历史。
-- **成本可控**：上下文预算默认 12000 字符，日志按 20 张卡 / 512 KiB 分片。
-- **和 DSH 原生集成**：skill 目录按需加载；`sjs` 工具自动用当前会话工作目录和 Python，不用记路径；参数面板可改解释器、超时、额外参数。
-- **失败不洗白**：失败或未知的必验项不会被评分覆盖，只如实记录。
+## 在项目会话中开始
 
-## 适合与不适合
+> 使用 serial-job-session，口令为 preview。交付一个能显示样例列表的本地预览。只用 shell 处理 src 和 artifacts，改线或新增付费服务前先问我。发布前停下，禁止发布到生产环境。
 
-- **适合**：跨会话、多阶段、需要证据的工程任务（UI 改造、重构、迁移、批量修复）；需要独立验收的交付；多人 + AI 混合协作；需要“今天先停，明天继续”的长线工作。
-- **不适合**：一次性小改动、纯查询/问答；要求完全无人值守且绝不能留下失败记录的场景——本工作流选择如实记录，而不是掩盖。
+宿主可以用下面这组 `sjs` 工具参数预览配置。相对路径从当前会话工作目录解析。`input` 是 JSON 对象，插件通过标准输入传给 CLI。
 
-## 在 DSH 里怎么用
+```json
+{
+  "command": "init",
+  "instance": "preview-run",
+  "dryRun": true,
+  "input": {
+    "goal": "Deliver a verified local preview",
+    "route_key": "preview",
+    "stop_at": "Stop before publishing",
+    "authorization": {
+      "paths": ["src", "artifacts"],
+      "tools": ["shell"],
+      "forbidden": ["Publish to production"],
+      "must_confirm": ["Add paid services"]
+    },
+    "policy": {"reporting": "milestones", "confirm": ["apply_direction"]}
+  }
+}
+```
 
-1. **安装**（二选一，勿混装）：`dsh plugin add github:FMJ9922/serial-job-session`，或本地目录 `dsh plugin add <仓库路径>`。
-2. **创建或迁移**。用 `init --dry-run` 预览目标、停点和授权。旧 v5 用 `migrate` 提供 instance、target、dryRun，确认一次后附 preview_id 和 approval 迁移。
-3. **日常推进**。用 `route_key：意图` 续接。默认关键节点汇报，可切换极简和详细。恢复时先看停点、风险与未验项。
-4. **收口**：实现 → 自检 → 独立 reviewer 验收 → 结案，并把有证据的经验沉淀下来。
-5. **调参数**：设置 → 串行任务，改解释器 / 超时 / 额外 CLI 参数；保存后下一次 `sjs` 调用生效。
-6. **数据在哪**：实例在项目目录内（建议 gitignore），插件参数在 `$DSH_HOME/serial-job-session.json`。
+1. **创建**　核对预览、真实授权及停点，确认无误后按原参数将 `dryRun` 设为 `false`。实例放在技能目录外。请避免将实例和 `.serial-job-session` 注册表提交到 Git。
+2. **续接**　说「preview：继续预览」，或调用 `{"command":"context","instance":"preview-run"}`。先看风险、暂停和缺口，行动前带上 `view: "full"` 和实际 `taskId`。用 `apply` 的 [pause 与 release_pause](../references/pauses.md) 记录和解除暂停。
+3. **纠偏**　反复失败或证据冲突时，主 Agent 复核路线。看 `outcomes` 中的决定，`allowed: false` 说明对应动作尚未获准。按 `reporting.notify` 和[汇报约定](../references/reporting.md)通知用户。
+4. **验收**　用 [reviewer-check](../references/review.md) 核对 `eligible` 和 `reason`。宿主核实身份，参与实现者回避。评审者须逐项核验当前候选的原始证据。证据失效可用 `flag_risk` 标记，由主 Agent 判断复验范围。
 
-## 插件在 DSH 里提供什么
+## 设置页只管理工具参数
 
-| 组成 | 作用 |
-|---|---|
-| skill `serial-job-session` | 会话目录中按需加载，方法说明与 `references/` 资源都从仓库原位读取 |
-| 工具 `sjs` | 在会话工作目录调用 `scripts/sjs.py`，JSON 负载走 stdin，返回 CLI 的 JSON |
-| 参数面板 | 设置 → 串行任务（插件页也有一份），解释器 / 超时 / 额外参数 + 环境检测 + 只读信息 |
-| 本地 JSON 接口 | `GET /serial-job-session/api/state`、`POST /serial-job-session/api/settings`、`POST /serial-job-session/api/probe`（仅同源、要求 JSON 请求体） |
+| 参数 | 实际生效顺序 |
+| --- | --- |
+| Python | 面板指定值优先，其次 `SJS_PYTHON`。均未设置时依次尝试 `python3`、`python`、`py`。 |
+| 单次超时 | `SJS_TIMEOUT_MS` 优先。面板范围 1,000–600,000 毫秒，默认 120,000 毫秒。 |
+| 额外 CLI 参数 | 每行一项，追加到每次调用。只适用某条命令的参数应在那次调用中传入。 |
 
-通过 `apply` 的 [`pause` 和 `release_pause`](../references/pauses.md) 操作记录暂停和解除。派工前读取 `context`，确认当前任务及其上级的暂停状态。
+保存后下一次调用生效。配置文件 `serial-job-session.json` 优先保存在 `DSH_PROFILE_DIR`，未指定时使用 `DSH_HOME`，再回退到 `~/.dsh`。项目授权、必验项和汇报频率随实例保存。手动运行 CLI 时，JSON 输入文件请用 UTF-8 无 BOM。
 
-派发复核前，用只读命令 [`reviewer-check`](../references/review.md)。在 `input` 中提供 `task_id`、`contract_version`、`candidate_version`、`by` 和需要复验的 `reuse_from`。宿主负责核实主体身份。查看返回的 `eligible` 和 `reason`，命令执行成功仍可能不具备复核资格。
+## 集成与升级
 
-`sjs` 还提供 `context-budget`。它读取指定 Codex 线程的本地历史并估算上下文余量，适合在派发子 agent 前检查任务是否接近窗口上限。派工以 75% 为目标、50%–100% 为可接受区间，并可根据最近 3 张同类已验收任务的中位数提示调整任务卡。当前线程 ID 由宿主提供时会自动使用，也可以显式传入 `threadId`。
+设置页面使用以下同源接口，POST 请求使用 JSON。
 
-## 注意事项
+- `GET /serial-job-session/api/state`
+- `POST /serial-job-session/api/settings`
+- `POST /serial-job-session/api/probe`
 
-- 不要把仓库同时复制进 `~/.dsh/skills` 或项目 `.dsh/skills`：同名时文件系统来源会遮蔽插件注册。
-- 首次安装带界面部分（`dsh.client`）后，需要**重启一次 Harness** 才会出现面板。
-- 需要 Python 3.11+（只用标准库，无 pip 依赖）。
-- 面板接口只接受同源请求；参数文件与实例数据都不含密钥。
+[上下文余量](../references/context-budget.md)可按需使用 `context-budget` 估算指定 Codex 线程的剩余空间，需可读的本地历史。可传 `threadId`，或由宿主提供当前线程 ID。
 
-更多细节见 [README](../README.md) 与 [INSTALL](../INSTALL.md)。
+6.0.1 保留 6.0.0 的方法指纹。v5 需使用 `command: "migrate"`，提供 `instance`、`target` 和 `dryRun: true`。一次确认后通过 `input` 提交 `preview_id` 和真实 `approval`，生成独立副本。详见[安装与迁移](../INSTALL.md)及[命令参考](../references/runtime.md)。

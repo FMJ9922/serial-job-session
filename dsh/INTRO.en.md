@@ -1,73 +1,70 @@
-# Serial Job Session (serial-job-session for DSH)
+[简体中文](INTRO.md) · English　|　[Project overview](../README.en.md) · [npm](https://www.npmjs.com/package/dsh-serial-job-session)
 
-> Since `5.2.0`, the plugin and skill protocol share one version number (`VERSION` and `package.json`). Template identity rests on `method` (shared-method files), so a version bump alone no longer reports `TEMPLATE_CHANGED` for existing instances.
->
-> 中文：[INTRO.md](INTRO.md)
+# Serial Job Session for DeepSeek Harness
 
-**In one sentence**: it turns a long AI task into a serial workflow with a contract, versions and evidence, so a dropped session never loses progress and acceptance rests on evidence rather than impressions.
+**A workflow for AI coding agents to run long projects within agreed limits, correct course, resume across sessions, and verify results independently.**
 
-## Problems it solves
+The DSH plugin registers the `serial-job-session` skill, the `sjs` tool and a Serial Jobs settings panel. The lead chooses the approach and oversees acceptance. The executing agent works through one verifiable deliverable. A new session can resume from local records using the route key.
 
-| Common trouble | What this workflow does |
-|---|---|
-| Progress dies with the session or the day | Progress lives in instance files (append-only logs), not in chat memory |
-| The agent works silently and you cannot tell what it is doing | Confirm the North Star and full environment before creation; proactive updates at key checkpoints, and failures or blocking states are never silent |
-| “Done” with no evidence, review by impression | Every task card carries a contract, mandatory checks and evidence paths; an independent reviewer judges each item |
-| Runaway, drifting rework | At most three rework rounds after the first implementation; exhausted work is preserved and never blocks independent tasks |
-| Actions that require approval | Define authorized paths, tools and checkpoints. Record the actual source of approval. |
-| Expensive multi-agent handovers | Role/domain session reuse plus a minimal handoff package; parent and child tasks share one instance and never copy the framework |
-| State scattered across chat, no audit trail | The JSONL log is the only source of truth: `check` replays it, `state` is rebuilt from it |
+## Install and check the environment
 
-## Why it stays lightweight
+Use Python 3.11+ with its standard library. Choose one installation source. To install from GitHub, run the following command.
 
-- **Shared method, data-only instances**: a new instance is four files (`run.json`, `state.json`, two JSONL logs). No template copies, no per-card Markdown.
-- **Append-only**: committed events are never rewritten; revisions are new events, and failure records stay.
-- **Disposable snapshot**: `state` is a projection — `check` validates it, `rebuild` recreates it.
-- **Lazy modules**: estimate timing and the Feishu mirror are off by default; while off, they perform no probing and no remote calls.
-- **One entry point**: `init / context / context-budget / reviewer-check / start / apply / handoff / check / rebuild / recover / stats / sync`.
-- **Context budgeting**: `context-budget` reads one Codex thread history in read-only mode and estimates remaining capacity before dispatching a subagent.
+```bash
+dsh plugin add github:FMJ9922/serial-job-session
+```
 
-## Strengths
+For development, use `dsh plugin add <absolute-repository-path>` to load a local checkout. A same-named copy under `~/.dsh/skills` or the project’s `.dsh/skills` shadows the plugin registration. Restart the Harness once after installation. Open **Settings → Serial Jobs → Check environment** to inspect the interpreter, version and CLI path.
 
-- **Pause and resume at will**: `context` returns the goal, authorization, current card and the bounded menu in one read; a week later you can pick it up again.
-- **Human decisions leave a trail**: approvals carry their source; tool calls use idempotent `command_id` values and revision checks.
-- **Verifiable and auditable**: log replay plus template integrity; a template change is reported as `TEMPLATE_CHANGED` instead of silently rewriting history.
-- **Bounded cost**: 12000-character context budget by default; logs rotate at 20 cards or 512 KiB.
-- **Native DSH integration**: the skill loads from the session catalog; the `sjs` tool uses the session working directory and Python for you; a settings panel changes interpreter, timeout and extra arguments.
-- **Failures are not laundered**: a failed or unknown mandatory check is recorded as such and cannot be overridden by a score.
+## Start in a project session
 
-## When to use it — and when not
+> Use serial-job-session with the route key preview. Deliver a local preview showing the sample list. Use only the shell, within src and artifacts. Ask before changing course or adding a paid service. Stop before publishing and never deploy to production.
 
-- **Good fit**: multi-session, multi-stage engineering work that needs evidence (UI rework, refactors, migrations, batch fixes); deliveries requiring independent acceptance; mixed human + AI collaboration; long-running work that stops today and continues tomorrow.
-- **Poor fit**: one-shot small changes, pure Q&A, or fully unattended runs that must never record a failure — this workflow records failures truthfully instead of hiding them.
+The host can preview the configuration with these `sjs` tool arguments. Relative paths resolve from the current session’s working directory. The plugin sends the `input` object to the CLI as JSON over standard input.
 
-## Using it in DSH
+```json
+{
+  "command": "init",
+  "instance": "preview-run",
+  "dryRun": true,
+  "input": {
+    "goal": "Deliver a verified local preview",
+    "route_key": "preview",
+    "stop_at": "Stop before publishing",
+    "authorization": {
+      "paths": ["src", "artifacts"],
+      "tools": ["shell"],
+      "forbidden": ["Publish to production"],
+      "must_confirm": ["Add paid services"]
+    },
+    "policy": {"reporting": "milestones", "confirm": ["apply_direction"]}
+  }
+}
+```
 
-1. **Install** (one of the two, never both): `dsh plugin add github:FMJ9922/serial-job-session`, or a local directory with `dsh plugin add <repo path>`.
-2. **Create or migrate.** Preview scope with `init --dry-run`. Use `migrate` with instance, target and dryRun for v5. Supply preview_id and approval after confirmation.
-3. **Resume.** Use `context` to check pauses, risks and incomplete checks. Choose minimal, milestone or detailed reporting.
-4. **Close out**: implement → self-check → independent reviewer acceptance → close, recording the evidence-backed lessons.
-5. **Tune it**: Settings → Serial Jobs, or the same page on the plugin's bundle page; interpreter, timeout and extra CLI arguments apply on the next `sjs` call.
-6. **Where the data lives**: instances stay inside the project (gitignore them); plugin parameters live in `$DSH_HOME/serial-job-session.json`.
+1. **Create.** Check the preview against your permissions and stopping point. Once confirmed, send the same request with `dryRun` set to `false`. Keep the instance outside the skill directory. Exclude the instance and `.serial-job-session` registry from Git.
+2. **Resume.** Say “preview：continue the preview” or send `{"command":"context","instance":"preview-run"}`. Review risks, pauses and open checks. Before acting, supply `view: "full"` and the actual `taskId`. Record and lift pauses with [pause and release_pause](../references/pauses.md) through `apply`.
+3. **Revisit the approach.** Repeated failures or conflicting evidence call for lead review. Inspect the decisions in `outcomes`. An action with `allowed: false` has yet to receive clearance. Follow `reporting.notify` and the [reporting rules](../references/reporting.md).
+4. **Review.** Read `eligible` and `reason` from [reviewer-check](../references/review.md). The host verifies identity and contributors must recuse themselves. The reviewer checks original evidence for each requirement against the current candidate. If evidence expires, use `flag_risk` and let the lead choose what to recheck.
 
-## What the plugin adds to DSH
+## Tool settings
 
-| Piece | Role |
-|---|---|
-| Skill `serial-job-session` | Loaded on demand from the session catalog; its method text and `references/` resources are read in place from the repository |
-| Tool `sjs` | Runs `scripts/sjs.py` in the session working directory, sending JSON payloads on stdin and returning the CLI's JSON |
-| Settings panel | Settings → Serial Jobs (also on the bundle page): interpreter, timeout, extra arguments, environment probe and read-only facts |
-| Local JSON API | `GET /serial-job-session/api/state`, `POST /serial-job-session/api/settings`, `POST /serial-job-session/api/probe` (same-origin only, JSON body required) |
+| Setting | Effective value |
+| --- | --- |
+| Python | The panel takes priority over `SJS_PYTHON`. When neither is set, detection tries `python3`, `python` and `py` in order. |
+| Call timeout | `SJS_TIMEOUT_MS` takes priority. The panel accepts 1,000–600,000 ms and defaults to 120,000 ms. |
+| Extra CLI arguments | One per line, appended to every call. Pass command-specific arguments on the relevant call only. |
 
-Record a pause or release it with the [`pause` and `release_pause`](../references/pauses.md) operations in `apply`. Before dispatch, read `context` for pauses on the task and its parent scopes.
+Changes apply on the next call. The file `serial-job-session.json` lives in `DSH_PROFILE_DIR`, falling back to `DSH_HOME` and then `~/.dsh`. Permissions, required checks and reporting preferences belong to the project instance. When running the CLI manually, save JSON inputs in UTF-8 without a BOM.
 
-Before assigning a reviewer, run the read-only [`reviewer-check`](../references/review.md) command. Include `task_id`, `contract_version`, `candidate_version`, `by` and optional `reuse_from` in `input`. The host verifies the reviewer’s identity. Check `eligible` and `reason` even when the command succeeds.
+## Integration and upgrades
 
-## Cautions
+The panel uses these same-origin endpoints. POST bodies must be JSON.
 
-- Do not also copy this repository into `~/.dsh/skills` or a project `.dsh/skills`: a same-named filesystem entry shadows the bundle registration.
-- After the first installation the Harness needs **one restart** before the UI half (panel and settings page) loads.
-- Python 3.11+ is required (standard library only, no pip dependencies).
-- The panel API accepts same-origin requests only; neither the settings file nor instance data contains secrets.
+- `GET /serial-job-session/api/state`
+- `POST /serial-job-session/api/settings`
+- `POST /serial-job-session/api/probe`
 
-More detail: [README](../README.en.md) and [INSTALL](../INSTALL.md).
+The optional [context budget](../references/context-budget.md) command `context-budget` estimates remaining space for a Codex thread from readable local history. Supply `threadId` or use the current thread ID provided by the host.
+
+6.0.1 keeps the method fingerprint from 6.0.0. To preview a v5 migration, use `command: "migrate"` with `instance`, `target` and `dryRun: true`. After one confirmation, submit `preview_id` and a genuine `approval` via `input` to create a separate copy. See [installation and migration](../INSTALL.md) and the [CLI reference](../references/runtime.md).

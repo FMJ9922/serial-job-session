@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Serial Job Session",
-    "description": "Turns a long AI task into a serial workflow with a contract, versions and evidence: proactive updates at key checkpoints, no lost context across sessions, and acceptance backed by evidence. Includes the sjs tool and a settings panel."
+    "description": "A workflow for AI coding agents to run long projects within agreed limits, correct course, resume across sessions, and verify results independently."
   }
 }

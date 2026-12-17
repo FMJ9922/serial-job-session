@@ -1,7 +1,7 @@
 {
   "name": "dsh-serial-job-session",
-  "version": "6.0.0",
-  "description": "AI-assisted orchestration for commercial work spanning days and weeks: persistent goals, versioned acceptance contracts, evidence and recoverable handoffs.",
+  "version": "6.0.1",
+  "description": "A workflow for AI coding agents to run long projects within agreed limits, correct course, resume across sessions, and verify results independently.",
   "type": "module",
   "license": "MIT",
   "author": "沈劢 (shenmai@taiyouxi.cn)",
@@ -13,9 +13,14 @@
   "keywords": [
     "dsh",
     "dsh-plugin",
-    "skill",
+    "serial-job-session",
+    "agent-skills",
+    "ai-agents",
+    "coding-agents",
     "workflow",
-    "serial-job-session"
+    "task-management",
+    "code-review",
+    "python"
   ],
   "exports": {
     ".": "./dsh/index.js",

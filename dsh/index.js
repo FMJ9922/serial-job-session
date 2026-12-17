@@ -189,7 +189,7 @@ export function buildSkillRegistration() {
     name: 'serial-job-session',
     description:
       meta.description ||
-      'Lightweight long-running task workflow: shared method template, append-only task records, configurable human or AI decisions, role reuse and nested tasks.',
+      'A workflow for AI coding agents to run long projects within agreed limits, correct course, resume across sessions, and verify results independently.',
     whenToUse:
       'Use only when the user names serial-job-session, uses a `route_key：意图` phrase, or the current conversation is already bound to that workflow; it is not the default frame for ordinary work.',
     content: body,
@@ -1005,7 +1005,7 @@ function buildTool(ctx) {
       'travel to the CLI on stdin. Never pass `human: true` unless a real human gave the instruction in this ' +
       'conversation, and never invent evidence. The CLI returns UTF-8 JSON; a non-zero exit is reported as a ' +
       'tool error carrying the CLI diagnostics. Interpreter, timeout and extra arguments come from the ' +
-      'plugin settings page (Settings → 串行任务参数) unless the environment overrides them. ' +
+      'plugin settings page (Settings → 串行任务). SJS_TIMEOUT_MS overrides the timeout. ' +
       'Use reporting.notify from the CLI to decide whether a user update is due. Respect explicit user requests. ' +
       'Read outcomes first. A decision with allowed:false is pending. Never turn a risk flag into an automatic pause.',
     parameters: {
