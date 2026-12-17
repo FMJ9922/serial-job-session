@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The single daily CLI for serial-job-session v5 (Python 3.11+, stdlib)."""
+"""The single daily CLI for serial-job-session v6 (Python 3.11+, stdlib)."""
 from __future__ import annotations
 
 import argparse
@@ -19,8 +19,9 @@ def emit(payload):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("init", "context", "context-budget", "reviewer-check", "start", "apply", "handoff", "check", "rebuild", "recover", "stats", "sync"))
+    parser.add_argument("command", choices=("init", "migrate", "context", "context-budget", "reviewer-check", "start", "apply", "handoff", "check", "rebuild", "recover", "stats", "sync"))
     parser.add_argument("--instance")
+    parser.add_argument("--target", help="New v6 instance path for migrate")
     parser.add_argument("--route-key")
     parser.add_argument("--workspace")
     parser.add_argument("--input", help="JSON file or - for stdin")
@@ -31,7 +32,7 @@ def main(argv=None):
     parser.add_argument("--human", action="store_true", help="Use only for an actual human instruction, not agent self-approval")
     parser.add_argument("--role", default="orchestrator")
     parser.add_argument("--view", choices=("full", "recovery"),
-                        help="context/handoff projection (default: full)")
+                        help="context/handoff projection (default: recovery)")
     parser.add_argument("--pointer", help="Return one value from full context using an RFC 6901 JSON Pointer")
     parser.add_argument("--keys-only", action="store_true", help="Return only the selected object's keys")
     parser.add_argument("--domain")
@@ -68,6 +69,11 @@ def main(argv=None):
             require(isinstance(request, dict), "INPUT_OBJECT_REQUIRED")
         if args.command == "context-budget":
             require(args.thread_id, "CONTEXT_THREAD_ID_REQUIRED")
+            state = None
+            if args.instance or args.route_key:
+                root = Path(args.instance).resolve() if args.instance else store.resolve_route(args.route_key, args.workspace)
+                state = store.load_snapshot(root)
+                require(state["config"]["modules"]["context_budget"], "CONTEXT_BUDGET_DISABLED")
             import sjs_context_budget
             task_text = ""
             task_output_tokens = args.task_output_tokens
@@ -96,8 +102,7 @@ def main(argv=None):
             else:
                 task_tool_tokens = args.task_tool_tokens
                 task_group = args.task_group
-            if recent_tasks is None and args.instance:
-                state = store.load_snapshot(Path(args.instance).resolve())
+            if recent_tasks is None and state is not None:
                 recent_tasks = sjs_context_budget.task_samples_from_state(state)
             recent_tasks = recent_tasks or []
             result = sjs_context_budget.estimate_context_budget(
@@ -124,6 +129,10 @@ def main(argv=None):
             root = Path(args.instance).resolve() if args.instance else store.resolve_route(args.route_key, args.workspace)
         if args.command == "context-budget":
             pass
+        elif args.command == "migrate":
+            from sjs_migrate import migrate
+            require(args.target, "MIGRATION_TARGET_REQUIRED")
+            result = migrate(root, args.target, request or {}, dry_run=args.dry_run)
         elif args.command == "init":
             require(args.instance and request is not None, "INSTANCE_AND_CONFIG_REQUIRED")
             result = store.initialize(root, request, dry_run=args.dry_run)
@@ -136,12 +145,11 @@ def main(argv=None):
             result = reviewer_check(store.load_snapshot(root), request)
         elif args.command in {"context", "handoff"}:
             from sjs_context import build_context, project_pointer
-            view = args.view or "full"
+            view = args.view or ("full" if args.pointer is not None else "recovery")
             if args.command == "handoff" and view == "full":
                 require(args.task_id is not None, "TASK_ID_REQUIRED")
             require(args.pointer is None or view == "full", "POINTER_REQUIRES_FULL_VIEW")
-            # An explicit read view can inspect older v5 bindings before a human decides to rebind.
-            state = store.load_snapshot(root, verify_template=args.view is None and args.pointer is None)
+            state = store.load_snapshot(root, verify_template=False)
             result = build_context(state, task_id=args.task_id, role=args.role, domain=args.domain,
                                    host_session=args.host_session, since=args.since, max_chars=args.max_chars,
                                    handoff=args.command == "handoff", view=view)

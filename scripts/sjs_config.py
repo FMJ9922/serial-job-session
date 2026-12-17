@@ -1,4 +1,4 @@
-"""Shared v5 configuration. No host, optional-module or network discovery."""
+"""Shared v6 configuration. No host, optional-module or network discovery."""
 from __future__ import annotations
 
 import copy
@@ -10,9 +10,11 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MODES = ("manual", "conditional", "full_ai")
+LEGACY_POLICY = {"mode", "risk_ceiling", "thresholds", "confirmation"}
+REPORTING = ("minimal", "milestones", "detailed")
+CONFIRMABLE = ("start", "nest", "apply_direction", "accept", "report", "revise_contract", "cancel", "fail", "reject")
 RISKS = {"low": 0, "medium": 1, "high": 2}
-WORKFLOW_ONLY_POLICY = {"direction_must_pass", "capped_parameters"}
+WORKFLOW_ONLY_POLICY = {"reporting", "confirm", "direction_must_pass", "capped_parameters"}
 
 
 class SJSError(RuntimeError):
@@ -110,22 +112,19 @@ def _constraint_policy_errors(policy):
 
 def policy_errors(policy):
     errors = _constraint_policy_errors(policy)
-    if policy.get("mode") not in MODES:
-        errors.append("policy.mode")
+    if LEGACY_POLICY.intersection(policy):
+        errors.append("policy.legacy")
+    if policy.get("reporting") not in REPORTING:
+        errors.append("policy.reporting")
+    confirm = policy.get("confirm")
+    if not isinstance(confirm, list) or any(item not in CONFIRMABLE for item in confirm):
+        errors.append("policy.confirm")
     if policy.get("on_failure") not in {"skip", "stop"}:
         errors.append("policy.on_failure")
     if not isinstance(policy.get("max_retries"), int) or isinstance(policy.get("max_retries"), bool) or policy["max_retries"] < 0:
         errors.append("policy.max_retries")
-    if not isinstance(policy.get("independent_review"), bool):
+    if policy.get("independent_review") is not True:
         errors.append("policy.independent_review")
-    if policy.get("mode") == "conditional":
-        if policy.get("risk_ceiling") not in RISKS:
-            errors.append("policy.risk_ceiling")
-        for phase in ("feasibility", "direction", "acceptance"):
-            if not number(policy.get("thresholds", {}).get(phase), 0, 100):
-                errors.append("policy.thresholds." + phase)
-        if not policy.get("confirmation"):
-            errors.append("policy.confirmation")
     return errors
 
 
@@ -133,10 +132,14 @@ def prepare_config(raw):
     require(isinstance(raw, dict), "CONFIG_OBJECT_REQUIRED")
     # Don't silently discard a malformed opt-in rule during blank-value cleanup.
     if isinstance(raw.get("policy"), dict):
+        if "confirm" in raw["policy"]:
+            require(isinstance(raw["policy"]["confirm"], list), "INVALID_POLICY", fields=["policy.confirm"])
         errors = _constraint_policy_errors(raw["policy"])
         require(not errors, "INVALID_POLICY", fields=errors)
+    require(raw.get("schema", "sjs-run/v6") == "sjs-run/v6", "UNSUPPORTED_PROTOCOL")
+    if isinstance(raw.get("policy"), dict):
+        require(not LEGACY_POLICY.intersection(raw["policy"]), "LEGACY_POLICY_REQUIRES_MIGRATION")
     raw = clean(raw)
-    require(raw.get("schema", "sjs-run/v5") == "sjs-run/v5", "UNSUPPORTED_PROTOCOL")
     for key in ("policy", "authorization", "modules", "limits", "rotation", "budget", "feishu", "estimates", "parameters"):
         require(key not in raw or isinstance(raw[key], dict), "INVALID_CONFIG_SECTION", field=key)
     defaults = json.loads((ROOT / "defaults.json").read_text(encoding="utf-8"))
@@ -151,8 +154,13 @@ def prepare_config(raw):
         missing.append("authorization.paths")
     if not isinstance(auth.get("tools"), list) or not all(isinstance(p, str) for p in auth["tools"]):
         missing.append("authorization.tools")
-    modules = cfg.get("modules", {})
-    for key in ("estimates", "feishu"):
+    for key in ("must_confirm", "forbidden"):
+        values = auth.get(key, [])
+        require(isinstance(values, list) and all(isinstance(v, str) and v.strip() for v in values),
+                "INVALID_AUTHORIZATION", field=key)
+    modules = cfg["modules"]
+    require(set(modules) <= set(defaults["modules"]), "UNKNOWN_MODULE")
+    for key in defaults["modules"]:
         if not isinstance(modules.get(key), bool):
             missing.append("modules." + key)
     if modules.get("feishu") is True:
@@ -181,8 +189,8 @@ def prepare_config(raw):
             raise SJSError("INVALID_DEADLINE") from exc
     if missing:
         return {"ok": False, "error": "DECISIONS_REQUIRED", "missing": missing,
-                "choices": {"policy.mode": list(MODES), "policy.on_failure": ["skip", "stop"],
-                            "modules.estimates": [True, False], "modules.feishu": [True, False]},
+                "choices": {"policy.reporting": list(REPORTING), "policy.confirm": list(CONFIRMABLE),
+                            "policy.on_failure": ["skip", "stop"]},
                 "suggestions": {"policy.on_failure": "skip", "policy.max_retries": 3}}
     import schema_validate
     errors = schema_validate.validate_named(cfg, "run.schema.json")

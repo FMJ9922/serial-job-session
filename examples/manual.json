@@ -1,7 +1,25 @@
 {
-  "route_key": "manual-demo",
-  "goal": "Deliver the agreed feature with human direction and acceptance",
-  "authorization": {"paths": ["."], "tools": ["shell"]},
-  "policy": {"mode": "manual", "on_failure": "skip"},
-  "modules": {"estimates": false, "feishu": false}
+  "route_key": "detailed-demo",
+  "goal": "Deliver a verified result within the authorized scope",
+  "authorization": {
+    "paths": [
+      "."
+    ],
+    "tools": [
+      "shell"
+    ]
+  },
+  "policy": {
+    "reporting": "detailed",
+    "confirm": [
+      "start",
+      "accept",
+      "apply_direction",
+      "nest"
+    ]
+  },
+  "modules": {
+    "estimates": false,
+    "feishu": false
+  }
 }

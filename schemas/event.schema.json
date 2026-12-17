@@ -1,9 +1,9 @@
 {
-  "$id": "sjs-event/v5",
+  "$id": "sjs-event/v6",
   "type": "object",
   "required": ["schema", "command_id", "request_hash", "seq", "stream", "at", "actor", "operations", "checksum"],
   "properties": {
-    "schema": {"const": "sjs-event/v5"},
+    "schema": {"const": "sjs-event/v6"},
     "seq": {"type": "integer", "minimum": 1},
     "stream": {"enum": ["tasks", "direction"]},
     "command_id": {"type": "string", "minLength": 1},

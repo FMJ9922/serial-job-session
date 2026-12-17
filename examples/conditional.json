@@ -1,13 +1,22 @@
 {
-  "route_key": "conditional-demo",
-  "goal": "Deliver the agreed feature within confirmed risk and evidence thresholds",
-  "authorization": {"paths": ["."], "tools": ["shell"]},
-  "policy": {
-    "mode": "conditional",
-    "on_failure": "skip",
-    "risk_ceiling": "medium",
-    "thresholds": {"feasibility": 85, "direction": 90, "acceptance": 95},
-    "confirmation": "Example only: replace with the user's actual parameter confirmation"
+  "route_key": "milestones-demo",
+  "goal": "Deliver a verified result within the authorized scope",
+  "authorization": {
+    "paths": [
+      "."
+    ],
+    "tools": [
+      "shell"
+    ]
   },
-  "modules": {"estimates": false, "feishu": false}
+  "policy": {
+    "reporting": "milestones",
+    "confirm": [
+      "apply_direction"
+    ]
+  },
+  "modules": {
+    "estimates": false,
+    "feishu": false
+  }
 }

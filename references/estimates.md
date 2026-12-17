@@ -1,6 +1,6 @@
 # 可选估分计时
 
-创建时询问。关闭后不加载本模块、不读宿主历史、不要求时间字段。启用配置：
+按需启用。关闭后不加载本模块、不读宿主历史、不要求时间字段。启用配置：
 
 ```json
 {"modules":{"estimates":true,"feishu":false},"estimates":{"library":".serial-job-session/estimate-library.jsonl"}}

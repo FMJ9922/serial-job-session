@@ -38,7 +38,7 @@ function runInit(interpreter, instance) {
     route_key: '中文探针',
     goal: '验证中文 stdin 解码：任务、方向与验收标准都要能正常读写',
     authorization: { paths: ['.'], tools: ['shell'] },
-    policy: { mode: 'manual', on_failure: 'skip' },
+    policy: { confirm: ['start'], on_failure: 'skip' },
     modules: { estimates: false, feishu: false },
   })
   return new Promise((resolve) => {

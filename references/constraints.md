@@ -1,11 +1,10 @@
 # 可选的方向与参数约束
 
-仅当工作流确实需要额外限制时，在创建配置的 `policy` 中启用以下任一项。已有实例可用省略 `task_id` 的 `set_policy` 启用。任务级 `policy` 不能修改这两项。未启用时，`full_ai` 仍可接受方向风险，普通参数仍按工作流、父任务、当前任务的顺序合并。
+仅当工作流确实需要额外限制时，在创建配置的 `policy` 中启用以下任一项。已有实例可用省略 `task_id` 的 `set_policy` 启用。任务级 `policy` 不能修改这两项。未启用时，授权内可试验不确定的路线，普通参数仍按工作流、父任务、当前任务的顺序合并。
 
 ```json
 {
   "policy": {
-    "mode": "full_ai",
     "direction_must_pass": true,
     "capped_parameters": ["/render/samples"]
   },
@@ -15,7 +14,7 @@
 
 ## 方向必须通过
 
-启用 `direction_must_pass` 后，`apply_direction` 先要求所引用的评估有明确的 `conclusion: "pass"` 和至少一条非空证据引用，再按当前决策模式处理。即使有人类批准，也须满足这两项。失败时保留原路线，`outcomes[].decision` 返回 `allowed: false` 和 `direction_not_passed` 或 `evidence_missing`。取得新证据后，用新的评估 ID 记录判断并引用它。
+启用 `direction_must_pass` 后，`apply_direction` 先要求所引用的评估有明确的 `conclusion: "pass"` 和至少一条非空证据引用，再核对确认清单。即使有人类批准，也须满足这两项。失败时保留原路线，`outcomes[].decision` 返回 `allowed: false` 和 `direction_not_passed` 或 `evidence_missing`。取得新证据后，用新的评估 ID 记录判断并引用它。
 
 ## 明确哪些数值是上限
 

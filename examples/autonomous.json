@@ -1,0 +1,12 @@
+{
+  "goal": "Deliver a verified local preview",
+  "route_key": "preview",
+  "stop_at": "Stop before publishing",
+  "authorization": {
+    "paths": ["src", "artifacts"],
+    "tools": ["shell"],
+    "forbidden": ["Publish to production"],
+    "must_confirm": ["Add paid services"]
+  },
+  "policy": {"reporting": "milestones", "confirm": ["apply_direction"]}
+}

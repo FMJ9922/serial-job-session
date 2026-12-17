@@ -1,6 +1,6 @@
 [简体中文](README.md) | English
 
-# serial-job-session v5
+# serial-job-session v6
 
 **An AI-assisted orchestration protocol for commercial work that spans days and weeks.**
 
@@ -8,7 +8,7 @@ Keep sustained AI work aligned with its goals and acceptance criteria. **Persist
 
 Once work outgrows one agent's context, people often have to keep splitting tasks, repeating background, coordinating executors, and checking whether “done” still means what it meant before several rounds of rework. serial-job-session helps AI assist with that orchestration: goals, task contracts, candidate versions, reviews, failures and next steps live in the project. A resumed session reads the current state, follows dependencies and evaluates work against agreed criteria.
 
-**Routes may change, with recorded reasons and explicit carryover of outstanding acceptance obligations.** People choose manual, conditional or full-AI operation and establish their involvement and authorization boundaries up front.
+One lead handles direction and independent review. One worker stays with each deliverable from investigation to testing. The user sets scope, stopping points and approval requirements.
 
 ## Who it is for
 
@@ -20,8 +20,8 @@ In agile development, an iteration goal can be broken into dependent, independen
 
 1. **Acceptance criteria remain effective across attempts.** Reviews bind to contract and candidate versions; a new candidate cannot reuse an old acceptance. A failed or unknown mandatory check, or one without an evidence reference, cannot be outweighed by a high score. Removing or changing an existing mandatory check requires a recorded real human approval and invalidates the old candidate and assessments.
 2. **A different session or executor has a recorded basis for continuing.** Proposals, work in progress, candidates, accepted work and failures have distinct states. Append-only records retain history; `context` / `handoff` supplies the current contract, dependencies, feedback and next steps. Handoffs do not depend solely on a compacted chat summary.
-3. **Routes can change without silently dropping unfinished acceptance work.** Direction assessments record alternatives, reasons and unknowns before adoption under the selected mode. When tasks are reorganized, the orchestrator must explicitly identify which contracts carry outstanding obligations. Original failures remain recorded, and failed dependencies do not count as accepted.
-4. **People choose their involvement and can see key changes.** Starts, direction and acceptance follow manual, conditional or full-AI policy. Checkpoint briefs are required to explain results, evidence, next steps and pending decisions. Rework is bounded; exhaustion stops dispatch or permits independent work according to policy, preserving results and recovery references.
+3. **Reporting is configurable.** Choose minimal, milestone or detailed updates. Approval boundaries stay in force.
+4. **Evidence risks are visible.** The lead decides whether to pause or retest. Existing pauses remain in force.
 5. **Validated methods can be reused.** A shared skill holds methods; instances hold parameters and facts. Lessons carry evidence references, and method upgrades require explicit adoption. Projects do not need to copy the entire framework or repeat every rule at each handoff.
 
 ### A concrete example
@@ -47,22 +47,22 @@ Small one-shot tasks usually do not need this process. It becomes more useful wh
 Python 3.11+, standard library only. Install in your host's skill directory; instances must live outside the skill. Review and edit an example configuration before using it:
 
 ```bash
-python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/manual.json --dry-run
-python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/manual.json
+python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/autonomous.json --dry-run
+python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/autonomous.json
 python scripts/sjs.py context --view recovery --instance <project>/.cursor/workflows/demo
 ```
 
-At creation, ask only for missing choices: manual / conditional / full AI; conditional risk and score thresholds; failure handling; optional estimates/timing and Feishu Base mirroring. **There is no default autonomy mode.** Suggested values need human confirmation. Existing answers persist across tasks; task-specific exceptions are recorded explicitly.
+Confirm the scope, tools, stop conditions and required approvals. Optional integrations stay off until requested.
 
-Examples: [manual](examples/manual.json), [conditional](examples/conditional.json), [full AI](examples/full-ai.json). Their paths, thresholds and budgets are examples, not universal authorization. Host routing must explicitly invoke the skill; see [installation](INSTALL.md).
+See the [example](examples/autonomous.json) and [migration instructions](INSTALL.md).
 
-## Pauses and review in 5.4
+## Pauses and review
 
 - [Pause a workflow or task branch](references/pauses.md) with `pause` and clear each hold with `release_pause`. New `block` operations also prevent start and acceptance. Historical notes keep their original meaning.
 - Run [`reviewer-check`](references/review.md) before assigning a reviewer. Include an explicit `by` in acceptance assessments and pin reused work with `reuse_from`.
 - [Workflow constraints](references/constraints.md) can require a passing direction assessment and cap selected numeric parameters. Existing decision and parameter defaults remain in effect unless enabled.
 
-Existing v5 instances support read-only inspection. Review the changes and [rebind the template](INSTALL.md) before writing.
+Use `migrate --instance OLD --target NEW --dry-run` to inspect changes before confirming a v5 migration. Keep the original for rollback.
 
 ## Install as a DSH (DeepSeek Harness) bundle
 
@@ -79,7 +79,7 @@ Version note: from 5.2.0 on, `VERSION` (skill protocol) and `package.json`'s `ve
 
 ### Reporting cadence
 
-Before creating an instance the protocol requires the agent to send a one-screen creation brief (North Star, success criteria, scope, authorization, mode, failure handling, modules, budget) and ask exactly one confirmation question; only then does it write the instance. Afterwards every state change (task creation, start, dispatch, candidate submission, acceptance/rework/failure/blocking, direction/nesting, close-out) requires a 2–6 line update with the same four parts: conclusion, evidence, next step, what the human must decide. Non-terminal updates are also written to `progress`; terminal conclusions and close-out rest on the actual lifecycle events. Version 5.2.0 introduced method changes: earlier instances need review and a `rebind_template` with a real human source. The 5.2.0 → 5.2.1 update changes introductions and release metadata only; method identity is unchanged. Version 5.2.2 adds readable task names and explicit work levels: in-task batches, candidate versions and rework counts remain distinct. Earlier instances need review and an explicit template rebind, preserving IDs, history and acceptance obligations.
+Use `policy.reporting` to choose minimal, milestones (default) or detailed updates. Follow the CLI reporting decision and user instructions.
 
 DSH installation and usage details: [dsh/INTRO.en.md](dsh/INTRO.en.md) ([中文](dsh/INTRO.md)).
 
@@ -95,7 +95,7 @@ Settings → **Serial Jobs** (`settings.section`) edits the plugin's own runtime
 
 The page also offers **Check environment** (probe the interpreter version and that the CLI starts) and read-only facts: repository, CLI path, skill name, settings file, version and a summary of the shared `defaults.json`. Parameters live in `serial-job-session.json` under `$DSH_HOME` (default `~/.dsh`) and travel through the bundle's own JSON API: `GET /serial-job-session/api/state`, `POST /serial-job-session/api/settings`, `POST /serial-job-session/api/probe` (same-origin only, JSON body required).
 
-Creation-time choices (decision mode, thresholds, failure handling, estimates/Feishu modules) stay in `init` per the governance rules; the panel deliberately exposes none of them, because they belong to an instance contract and must not be changed by a global default.
+Project settings stay in the workflow. The panel configures the runtime.
 
 Two differences from a plain skill install:
 
@@ -127,11 +127,7 @@ The task log rolls after 20 completed top-level tasks or 512 KiB; the direction 
 
 ## Behavior
 
-- Manual: people decide starts, direction and acceptance.
-- Conditional: agents proceed only within confirmed score, risk, authorization and evidence requirements.
-- Full AI: agents decide within authorized scope and budgets. Low confidence or high risk does not automatically request a human, but failed or unknown mandatory checks never become passes.
-
-Scores are judgments, not calibrated success probabilities. Default rework is three rounds after the first implementation. On exhaustion, preserve results and skip to independent work unless stop was selected. Failed tasks never satisfy dependencies.
+Autonomous work follows the authorized scope and the explicit approval list. A score cannot waive required checks. After three unsuccessful rework rounds by default, preserve results and skip failed dependencies or stop as configured.
 
 Reuse suitable role/domain sessions through the host's existing collaboration tools. Validate handles and refresh role, contract and authorization after compaction. Recreate expired sessions using a bounded handoff. Reviewers cannot review their own implementation; cache savings are measured, not promised.
 
@@ -141,7 +137,7 @@ Estimates/timing and Feishu mirroring are optional. Disabled modules do not coll
 
 ## Commands and verification
 
-The daily CLI is `scripts/sjs.py`: init / context / context-budget / start / apply / handoff / check / rebuild / recover / stats / sync. Routes use an explicit registry, never a search across all instances. `context-budget` reads one Codex thread history in read-only mode and estimates remaining capacity before dispatching a subagent. Dispatch planning targets 75% utilization, accepts 50%–100%, and reviews later cards when the median of the latest three comparable accepted tasks is below 50%. API examples, recovery and the full operation list are in [runtime](references/runtime.md); the disclosure contract and templates are in [reporting](references/reporting.md); policies and modules are linked from [SKILL.md](SKILL.md).
+The daily CLI is `scripts/sjs.py`. Read [runtime](references/runtime.md) for commands and [reporting](references/reporting.md) for notification rules.
 
 ```bash
 python -m unittest discover -s scripts -p "test*.py"
@@ -149,6 +145,6 @@ python -m unittest discover -s Test/serial-job-session -p "test*.py"
 python scripts/check_skill_integrity.py
 ```
 
-v5 replaces the previous runtime. There is no v3/v4 execution compatibility or importer. Existing business instances are untouched; create a new v5 instance. See [contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md) and [security](SECURITY.md).
+V6 supports an explicit offline copy from v5. Older versions are unsupported. See [contributing](CONTRIBUTING.md), [changelog](CHANGELOG.md) and [security](SECURITY.md).
 
 MIT. Author: 沈劢. Copyright: 北京钛核互动信息技术有限公司. [Credits](CREDITS.md).

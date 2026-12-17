@@ -1,10 +1,10 @@
-"""Pure event reducer and governance for v5. No filesystem or host calls."""
+"""Pure event reducer and governance for v6. No filesystem or host calls."""
 from __future__ import annotations
 
 import copy
 from datetime import datetime, timezone
 
-from sjs_config import (RISKS, WORKFLOW_ONLY_POLICY, SJSError, capped_value, clean,
+from sjs_config import (prepare_config, RISKS, WORKFLOW_ONLY_POLICY, SJSError, capped_value, clean,
                         digest, effective_policy, human, merge, number,
                         parameter_constraints, policy_errors, require, within)
 from sjs_pauses import PAUSE_CONTROLS, RECORD_ONLY, change_pause, require_unpaused
@@ -16,7 +16,7 @@ ROLES = {"orchestrator", "assessor", "worker", "reviewer", "committer", "recorde
 
 
 def empty_state():
-    return {"schema": "sjs-state/v5", "revision": 0, "config": {}, "tasks": {},
+    return {"schema": "sjs-state/v6", "revision": 0, "config": {}, "tasks": {},
             "directions": {}, "route": None, "roles": {}, "knowledge": {},
             "commands": {}, "cursors": {}, "segments": {}, "sync": {},
             "halted": False, "tokens_used": 0}
@@ -32,6 +32,8 @@ def assessment(value, phase, actor, task=None):
     require(isinstance(value, dict), "ASSESSMENT_REQUIRED", phase=phase)
     data = copy.deepcopy(value)
     require(data.get("id") and isinstance(data["id"], str), "ASSESSMENT_ID_REQUIRED")
+    data.setdefault("unknowns", [])
+    data.setdefault("recovery_cost", "unspecified")
     data["by"] = actor_record(data.get("by", actor))
     require(data.get("score") is None or number(data["score"], 0, 100), "INVALID_SCORE")
     require(data.get("risk") in RISKS, "RISK_REQUIRED")
@@ -39,16 +41,19 @@ def assessment(value, phase, actor, task=None):
     require(isinstance(data.get("evidence"), list), "EVIDENCE_REQUIRED")
     require(isinstance(data.get("unknowns"), list), "UNKNOWNS_REQUIRED")
     require(data.get("rationale") and "recovery_cost" in data, "ASSESSMENT_RATIONALE_REQUIRED")
-    if data.get("score") is None:
-        require(data["unknowns"], "UNKNOWN_SCORE_REASON_REQUIRED")
     data["phase"] = phase
     if task:
         data["contract_version"] = task["contract_version"]
     return data
 
 
+def has_evidence(refs):
+    return isinstance(refs, list) and any(
+        (isinstance(ref, str) and ref.strip()) or (isinstance(ref, dict) and ref) for ref in refs)
+
+
 def decision(policy, phase, evaluated, actor, approval=None):
-    if phase == "direction" and policy.get("direction_must_pass"):
+    if phase == "apply_direction" and policy.get("direction_must_pass"):
         if not evaluated or evaluated.get("conclusion") != "pass":
             return {"allowed": False, "reason": "direction_not_passed"}
         if not any(isinstance(ref, str) and ref.strip() or isinstance(ref, dict) and ref
@@ -56,22 +61,11 @@ def decision(policy, phase, evaluated, actor, approval=None):
             return {"allowed": False, "reason": "evidence_missing"}
     if human(actor, approval):
         return {"allowed": True, "by": "human", "source": approval or actor["id"]}
-    mode = policy["mode"]
-    if mode == "manual":
+    if phase in policy["confirm"]:
         return {"allowed": False, "reason": "human_decision"}
-    if not evaluated:
-        return {"allowed": False, "reason": "assessment_required"}
-    if mode == "full_ai":
-        return {"allowed": True, "by": "agent", "risk_accepted": evaluated["risk"], "score": evaluated.get("score")}
-    if evaluated.get("conclusion") != "pass":
-        return {"allowed": False, "reason": "assessment_not_passed"}
-    if not evaluated.get("evidence"):
-        return {"allowed": False, "reason": "evidence_missing"}
-    if evaluated.get("score") is None or evaluated["score"] < policy["thresholds"][phase]:
-        return {"allowed": False, "reason": "below_threshold"}
-    if RISKS[evaluated["risk"]] > RISKS[policy["risk_ceiling"]]:
-        return {"allowed": False, "reason": "risk_exceeded"}
-    return {"allowed": True, "by": "agent", "score": evaluated["score"], "risk": evaluated["risk"]}
+    if evaluated and evaluated.get("conclusion") == "blocking":
+        return {"allowed": False, "reason": "assessment_blocked"}
+    return {"allowed": True, "by": "agent"}
 
 
 def task_by_id(state, task_id):
@@ -97,14 +91,9 @@ def _validate_policy_change(base, updates, actor, approval, *, task_scope=False)
     combined = merge(base, updates)
     require(not policy_errors(combined), "INVALID_POLICY", fields=policy_errors(combined))
     if not human(actor, approval):
-        rank = {"manual": 0, "conditional": 1, "full_ai": 2}
-        relaxed = rank[combined["mode"]] > rank[base["mode"]]
-        relaxed |= base.get("independent_review", True) and not combined["independent_review"]
+        relaxed = not set(base["confirm"]).issubset(combined["confirm"])
         relaxed |= base.get("direction_must_pass", False) and not combined.get("direction_must_pass")
         relaxed |= not set(base.get("capped_parameters", [])).issubset(combined.get("capped_parameters", []))
-        if base["mode"] == combined["mode"] == "conditional":
-            relaxed |= RISKS[combined["risk_ceiling"]] > RISKS[base["risk_ceiling"]]
-            relaxed |= any(combined["thresholds"][k] < base["thresholds"][k] for k in base["thresholds"])
         relaxed |= combined["max_retries"] > base["max_retries"]
         require(not relaxed, "POLICY_RELAXATION_REQUIRES_HUMAN")
     return combined
@@ -198,6 +187,10 @@ def reduce_command(state, command, *, replay=False):
         cfg = result["config"]
         task = result["tasks"].get(op.get("task_id"))
         if not replay:
+            if name not in {"start", "accept", "apply_direction", "nest"} and name in cfg.get("policy", {}).get("confirm", []):
+                require(human(actor, op.get("approval")), "HUMAN_CONFIRMATION_REQUIRED", operation=name)
+            if op.get("requires_confirmation"):
+                require(human(actor, op.get("approval")), "HUMAN_CONFIRMATION_REQUIRED", operation=name)
             if name == "block":
                 # Persist an explicit pause. Old block events have no such semantics.
                 require(task is not None, "TASK_NOT_ACTIVE")
@@ -212,8 +205,19 @@ def reduce_command(state, command, *, replay=False):
         if name == "initialize":
             if not replay:
                 require(result["revision"] == 0, "ALREADY_INITIALIZED")
+            result["schema"] = command["schema"].replace("event", "state")
             result["config"] = copy.deepcopy(op["config"])
             result["run_hash"] = op["run_hash"]
+        elif name == "migrate_v6":
+            require(replay and result["schema"] == "sjs-state/v5"
+                    and result["run_hash"] == op["source_hash"], "INVALID_MIGRATION")
+            result["schema"] = "sjs-state/v6"
+            result["config"] = copy.deepcopy(op["config"])
+            result["run_hash"] = op["run_hash"]
+            for key, current in result["tasks"].items():
+                current["policy"] = copy.deepcopy(op["task_policies"][key])
+            for binding in result["roles"].values():
+                binding.update(status="invalid", reason="migrated")
         elif name == "create":
             key = op.get("task_id")
             parent = result["tasks"].get(op.get("parent_id"))
@@ -284,7 +288,7 @@ def reduce_command(state, command, *, replay=False):
                 require(all(result["tasks"][p]["status"] == "doing" for p in ancestors(result, task)), "PARENT_NOT_ACTIVE")
                 _budget(result, now, task)
             evaluated = task["assessments"].get("feasibility")
-            verdict = op.get("verdict") if replay else decision(effective_policy(cfg, task, result["tasks"]), "feasibility", evaluated, actor, op.get("approval"))
+            verdict = op.get("verdict") if replay else decision(effective_policy(cfg, task, result["tasks"]), "start", evaluated, actor, op.get("approval"))
             op["verdict"] = verdict
             if verdict["allowed"]:
                 if not replay:
@@ -309,6 +313,8 @@ def reduce_command(state, command, *, replay=False):
                                  "evidence": copy.deepcopy(op["evidence"]), "summary": op.get("summary", "")}
             if op.get("review_schema") == REVIEW_SCHEMA and op.get("reuse_from"):
                 task["candidate"]["reuse_from"] = copy.deepcopy(op["reuse_from"])
+            if "environment" in op:
+                task["candidate"]["environment"] = copy.deepcopy(op["environment"])
             task["assessments"].pop("acceptance", None)
             task.update(status="awaiting_acceptance", blocked_reason=None)
         elif name == "accept":
@@ -323,11 +329,11 @@ def reduce_command(state, command, *, replay=False):
                 for check in task["contract"]["checks"]:
                     if check.get("required", True):
                         observed = checks.get(check["id"], {})
-                        require(observed.get("status") == "passed" and observed.get("evidence"), "REQUIRED_CHECK_NOT_PASSED", check_id=check["id"])
+                        require(observed.get("status") == "passed" and has_evidence(observed.get("evidence")), "REQUIRED_CHECK_NOT_PASSED", check_id=check["id"])
                 children = [t["id"] for t in result["tasks"].values() if t.get("parent_id") == task["id"] and t["required"] and t["status"] != "accepted"]
                 require(not children, "CHILDREN_NOT_ACCEPTED", children=children)
                 require(not blocked_dependencies(result, task), "DEPENDENCY_BLOCKED")
-            verdict = op.get("verdict") if replay else decision(effective_policy(cfg, task, result["tasks"]), "acceptance", data, actor, op.get("approval"))
+            verdict = op.get("verdict") if replay else decision(effective_policy(cfg, task, result["tasks"]), "accept", data, actor, op.get("approval"))
             op["verdict"] = verdict
             if verdict["allowed"]:
                 task.update(status="accepted", accepted_at=now, closed_at=now, blocked_reason=None,
@@ -394,6 +400,8 @@ def reduce_command(state, command, *, replay=False):
                 new = {c["id"]: c for c in op["contract"]["checks"] if c.get("required", True)}
                 if any(k not in new or old[k] != new[k] for k in old):
                     require(human(actor, op.get("approval")), "REQUIRED_CHECK_CHANGE_REQUIRES_HUMAN")
+                if task["contract"]["goal"] != op["contract"]["goal"]:
+                    require(human(actor, op.get("approval")), "GOAL_CHANGE_REQUIRES_HUMAN")
             task["contract"] = copy.deepcopy(op["contract"])
             task["contract_version"] += 1
             task["candidate"] = None
@@ -419,6 +427,20 @@ def reduce_command(state, command, *, replay=False):
                     require(isinstance(op.get(key, []), list), "INVALID_PROGRESS", field=key)
             task["progress"] = {"summary": op["summary"], "questions": op.get("questions", []),
                                 "decisions": op.get("decisions", []), "next_steps": op.get("next_steps", []), "seq": seq}
+            if command.get("schema") == "sjs-event/v6":
+                if "direction_trigger" in op:
+                    trigger = op["direction_trigger"]
+                    require(trigger in ("stalled", "external_dependency", "rewrite", "evidence_conflict"),
+                            "INVALID_DIRECTION_TRIGGER")
+                    task["direction_review"] = {"trigger": trigger, "seq": seq, "summary": op["summary"],
+                                                "next_steps": op.get("next_steps", [])}
+                if "direction_resolution" in op:
+                    require(task.get("direction_review") and valid_id(op["direction_resolution"])
+                            and "direction_trigger" not in op, "INVALID_DIRECTION_RESOLUTION")
+                    task.pop("direction_review")
+                    task["progress"]["direction_resolution"] = op["direction_resolution"]
+                task["progress"].update(contract_version=task["contract_version"],
+                                        candidate_version=(task.get("candidate") or {}).get("version"))
         elif name == "set_policy":
             base = effective_policy(cfg, task, result["tasks"])
             if not replay:
@@ -438,7 +460,7 @@ def reduce_command(state, command, *, replay=False):
                 require(task is not None and task["status"] == "doing", "TASK_NOT_DOING")
                 require(op.get("reason"), "NESTING_REASON_REQUIRED")
             data = task["assessments"].get("feasibility")
-            verdict = op.get("verdict") if replay else decision(effective_policy(cfg, task, result["tasks"]), "feasibility", data, actor, op.get("approval"))
+            verdict = op.get("verdict") if replay else decision(effective_policy(cfg, task, result["tasks"]), "nest", data, actor, op.get("approval"))
             op["verdict"] = verdict
             task["nesting_authorized"] = verdict["allowed"]
             task["nesting_reason"] = op["reason"]
@@ -455,7 +477,7 @@ def reduce_command(state, command, *, replay=False):
             data = result["directions"].get(op.get("assessment_id"))
             if not replay:
                 require(data is not None and data.get("goal") == cfg["goal"], "DIRECTION_ASSESSMENT_REQUIRED")
-            verdict = op.get("verdict") if replay else decision(cfg["policy"], "direction", data, actor, op.get("approval"))
+            verdict = op.get("verdict") if replay else decision(cfg["policy"], "apply_direction", data, actor, op.get("approval"))
             op["verdict"] = verdict
             if verdict["allowed"]:
                 result["route"] = {"assessment_id": data["id"], "route": data["route"], "seq": seq}
@@ -472,7 +494,7 @@ def reduce_command(state, command, *, replay=False):
             result["roles"][slot] = {k: op[k] for k in ("role", "domain", "handle", "host_session")}
             if op.get("review_schema") == REVIEW_SCHEMA and "principal_id" in op:
                 result["roles"][slot]["principal_id"] = op["principal_id"]
-            result["roles"][slot].update(status="active", definition_version=1, seq=seq)
+            result["roles"][slot].update(status="active", definition_version=2 if command.get("schema") == "sjs-event/v6" else 1, seq=seq)
         elif name == "set_overrides":
             if not replay:
                 require(op.get("reason"), "OVERRIDE_REASON_REQUIRED")
@@ -498,6 +520,36 @@ def reduce_command(state, command, *, replay=False):
             if not replay:
                 require(op.get("slot") in result["roles"] and op.get("reason"), "ROLE_NOT_FOUND")
             result["roles"][op["slot"]].update(status="invalid", reason=op["reason"])
+        elif name == "set_modules":
+            if not replay:
+                require(human(actor, op.get("approval")), "MODULE_CHANGE_REQUIRES_HUMAN")
+                require(isinstance(op.get("modules"), dict) and op["modules"], "INVALID_MODULES")
+                updates = {k: op[k] for k in ("modules", "estimates", "feishu") if k in op}
+                if "feishu" in updates and result["sync"]:
+                    require(updates["feishu"] == cfg.get("feishu"), "BOUND_TARGET_CHANGE")
+                merged = {**cfg, **updates, "modules": {**cfg["modules"], **updates["modules"]}}
+                prepared = prepare_config(merged)
+                require(prepared["ok"], "INVALID_MODULES", missing=prepared.get("missing"))
+                for key in updates:
+                    op[key] = prepared["config"][key]
+            for key in ("modules", "estimates", "feishu"):
+                if key in op:
+                    cfg[key] = copy.deepcopy(op[key])
+        elif name == "flag_risk":
+            risks = result.setdefault("evidence_risks", {})
+            if not replay:
+                require(task and task.get("candidate") and valid_id(op.get("id")) and op["id"] not in risks,
+                        "INVALID_EVIDENCE_RISK")
+                require(op.get("reason") and op.get("evidence"), "RISK_EVIDENCE_REQUIRED")
+            risks[op["id"]] = {"task_id": task["id"], "contract_version": task["contract_version"],
+                               "candidate_version": task["candidate"]["version"], "seq": seq,
+                               "reason": op["reason"], "evidence": copy.deepcopy(op["evidence"])}
+        elif name == "resolve_risk":
+            risk = result.get("evidence_risks", {}).get(op.get("id"))
+            require(risk and not risk.get("resolution") and op.get("reason")
+                    and op.get("evidence"), "INVALID_RISK_RESOLUTION")
+            risk["resolution"] = {"seq": seq, "by": actor, "reason": op["reason"],
+                                  "evidence": copy.deepcopy(op["evidence"])}
         elif name == "knowledge":
             if not replay:
                 require(op.get("id") and op.get("text") and op.get("evidence"), "KNOWLEDGE_EVIDENCE_REQUIRED")

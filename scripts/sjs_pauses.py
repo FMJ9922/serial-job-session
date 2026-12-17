@@ -7,7 +7,7 @@ from sjs_config import require, valid_approval
 
 
 # Recording completed work must not advance a candidate or dispatch new work.
-RECORD_ONLY = {"progress", "knowledge", "sync_receipt", "timing", "usage", "invalidate_role"}
+RECORD_ONLY = {"flag_risk", "resolve_risk", "progress", "knowledge", "sync_receipt", "timing", "usage", "invalidate_role"}
 PAUSE_CONTROLS = {"pause", "release_pause", "rebind_template"}
 
 

@@ -7,7 +7,7 @@ import re
 
 from sjs_config import (ROOT, canonical, effective_parameters, effective_policy,
                         parameter_constraints, require, same_template, template_identity)
-from sjs_model import ancestors, blocked_dependencies
+from sjs_model import ancestors, blocked_dependencies, has_evidence
 from sjs_pauses import active_pauses
 from sjs_review import reviewer_check
 
@@ -99,6 +99,30 @@ def project_pointer(payload, pointer, *, keys_only=False):
     return result
 
 
+def evidence_summary(task):
+    """Separate signed observations from progress and unreviewed claims."""
+    candidate = task.get("candidate") or {}
+    review = task.get("assessments", {}).get("acceptance", {})
+    current = (candidate and review.get("candidate_version") == candidate["version"]
+               and review.get("contract_version") == task["contract_version"]
+               and task["status"] in {"awaiting_acceptance", "accepted"})
+    observed = review.get("checks", {}) if current else {}
+    verified, missing = {}, []
+    for check in task["contract"]["checks"]:
+        key = check["id"]
+        row = observed.get(key, {}) if isinstance(observed, dict) else {}
+        if isinstance(row, dict) and row.get("status") == "passed" and has_evidence(row.get("evidence")):
+            verified[key] = row["evidence"]
+        elif check.get("required", True):
+            missing.append(key)
+    progress = task.get("progress", {})
+    linked = (progress.get("contract_version") == task["contract_version"]
+              and progress.get("candidate_version") == candidate.get("version"))
+    return {"verified_checks": verified, "unverified_required": missing,
+            "progress_scope": "current_note" if linked else "historical_note" if progress else "none",
+            "next_steps": progress.get("next_steps", []) if linked else []}
+
+
 def build_context(state, *, task_id=None, role="orchestrator", domain=None,
                   host_session=None, since=None, max_chars=None, handoff=False, view="full"):
     definitions = json.loads((ROOT / "roles.json").read_text(encoding="utf-8"))
@@ -124,11 +148,19 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
         })["eligible"]]
     reuse = {"action": "reuse", "handle": candidates[-1]["handle"], "validate_with_host": True} if candidates else {
         "action": "spawn", "reason": "No eligible handle in the current host session; use this handoff as initialization."}
+    if role == "reviewer" and not candidates:
+        reuse = {"action": "check_lead", "reason": "Run reviewer-check for the lead before assigning another reviewer."}
+    if role == "orchestrator" and not candidates:
+        reuse = {"action": "current", "reason": "Use the current lead. Verify independence before reviewing."}
     dispatch = _dispatch(state, task)
     if dispatch["status"] != "unverified":
         reuse = {"action": "wait", "reason": dispatch["status"]}
-    payload = {"schema": "sjs-context/v5", "revision": state["revision"], "task_id": (task or {}).get("id"),
-               "dispatch": dispatch,
+    payload = {"schema": "sjs-context/v6", "revision": state["revision"], "task_id": (task or {}).get("id"),
+               "dispatch": dispatch, "stop_at": (task or {}).get("contract", {}).get("stop_at", cfg.get("stop_at")),
+               "evidence_risks": {k: v for k, v in state.get("evidence_risks", {}).items() if "resolution" not in v},
+               "direction_reviews": {k: t["direction_review"] for k, t in tasks.items()
+                                     if t.get("direction_review") and t["status"] not in {"accepted", "failed", "cancelled"}},
+               "migration_required": state["schema"] == "sjs-state/v5",
                "goal": cfg["goal"], "authorization": cfg["authorization"], "workspace": cfg["workspace"],
                "constraints": cfg.get("constraints", []), "policy": effective_policy(cfg, task, tasks),
                "limits": cfg["limits"], "budget": cfg.get("budget", {}), "halted": state["halted"],
@@ -138,7 +170,7 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
                "output_evidence_read": False, "same_task": bool(handoff and task)}
     if recovery_view:
         full_args = ["--view", "full", "--task-id", task["id"]] if task else None
-        payload.update(schema="sjs-recovery/v5", selection=selection, full_view_args=full_args,
+        payload.update(schema="sjs-recovery/v6", selection=selection, full_view_args=full_args,
                        rebind_required=not same_template(cfg["template"], template_identity()),
                        tokens_used=state["tokens_used"])
         # Recovery reports identity only. The legacy role.session includes a spawn recommendation.
@@ -156,6 +188,9 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
                     "revision", "paths", "tools", "resources", "candidate", "progress", "last_feedback", "accepted_version")
         payload["task"] = {k: copy.deepcopy(task[k]) for k in keys if k in task}
         if recovery_view:
+            payload["task"]["evidence_summary"] = evidence_summary(task)
+            if payload["task"]["evidence_summary"]["progress_scope"] == "historical_note":
+                payload["task"]["historical_progress"] = payload["task"].pop("progress")
             payload["task"]["contract"] = {k: copy.deepcopy(task["contract"][k]) for k in ("goal", "checks")}
             payload["task"]["blocked_by"] = blocked_dependencies(state, task)
             payload["task"]["omitted_contract_pointers"] = [
@@ -171,6 +206,8 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
             payload["task"]["dependencies"] = [{"id": key, "status": tasks[key]["status"], "version": tasks[key].get("accepted_version"),
                                                  "outputs": (tasks[key].get("candidate") or {}).get("evidence", [])} for key in task["depends_on"]]
             payload["task"]["children"] = [{"id": t["id"], "status": t["status"], "required": t["required"]} for t in tasks.values() if t.get("parent_id") == task["id"]]
+            payload["task"]["risk_history"] = {k: v for k, v in state.get("evidence_risks", {}).items()
+                                               if v["task_id"] == task["id"]}
             tags = set(task["contract"].get("tags", [])) | {domain}
             for key, item in state["knowledge"].items():
                 if not item.get("tags") or tags & set(item["tags"]):
@@ -205,6 +242,10 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
         payload["changes"] = {"since_revision": since, "task_ids": changed[:32], "task_count": len(changed),
                               "route_changed": bool(state["route"] and state["route"]["seq"] > since),
                               "policy_changed": cfg.get("policy_revision", 1) > since}
+    if payload["migration_required"]:
+        payload["warnings"].append("V5_READ_ONLY: use migrate for a separate v6 copy")
+        if "session" in payload["role"]:
+            payload["role"]["session"] = {"action": "wait", "reason": "V5_READ_ONLY"}
     if not task:
         payload["warnings"].append("MENU_ONLY: choose a task according to the selected autonomy policy; context does not start it")
     limit = max_chars or cfg["context_chars"]

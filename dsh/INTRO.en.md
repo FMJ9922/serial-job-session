@@ -14,7 +14,7 @@
 | The agent works silently and you cannot tell what it is doing | Confirm the North Star and full environment before creation; proactive updates at key checkpoints, and failures or blocking states are never silent |
 | “Done” with no evidence, review by impression | Every task card carries a contract, mandatory checks and evidence paths; an independent reviewer judges each item |
 | Runaway, drifting rework | At most three rework rounds after the first implementation; exhausted work is preserved and never blocks independent tasks |
-| Agents “authorizing” themselves | Three decision modes (manual / conditional / full AI); the authorization boundary lives in the contract and no agent can impersonate human approval |
+| Actions that require approval | Define authorized paths, tools and checkpoints. Record the actual source of approval. |
 | Expensive multi-agent handovers | Role/domain session reuse plus a minimal handoff package; parent and child tasks share one instance and never copy the framework |
 | State scattered across chat, no audit trail | The JSONL log is the only source of truth: `check` replays it, `state` is rebuilt from it |
 
@@ -44,8 +44,8 @@
 ## Using it in DSH
 
 1. **Install** (one of the two, never both): `dsh plugin add github:FMJ9922/serial-job-session`, or a local directory with `dsh plugin add <repo path>`.
-2. **Create an instance**: have the agent run `sjs init --dry-run` to confirm the goal, authorized paths, decision mode and failure handling (the mode has no default). The agent first sends a creation brief and waits for your confirmation; only then does it write the instance.
-3. **Work day to day**: say `route_key：意图` (for example `界面优化：推进`), or have the agent call `sjs context` to read the current card. Task creation, starts, dispatch, acceptance/failure and close-out each get a short update; non-terminal updates are also written to `progress`, so a dropped session can resume.
+2. **Create or migrate.** Preview scope with `init --dry-run`. Use `migrate` with instance, target and dryRun for v5. Supply preview_id and approval after confirmation.
+3. **Resume.** Use `context` to check pauses, risks and incomplete checks. Choose minimal, milestone or detailed reporting.
 4. **Close out**: implement → self-check → independent reviewer acceptance → close, recording the evidence-backed lessons.
 5. **Tune it**: Settings → Serial Jobs, or the same page on the plugin's bundle page; interpreter, timeout and extra CLI arguments apply on the next `sjs` call.
 6. **Where the data lives**: instances stay inside the project (gitignore them); plugin parameters live in `$DSH_HOME/serial-job-session.json`.

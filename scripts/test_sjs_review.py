@@ -65,7 +65,7 @@ class ReviewerTests(WorkflowCase):
 
         self.assertEqual(full()["task"]["contributors"], ["author", "coauthor", "old-handle"])
         self.assertNotIn("contributors", context.build_context(self.state(), task_id="a", view="recovery")["task"])
-        for fields, expected in (({}, "spawn"), ({"principal_id": "author"}, "spawn"),
+        for fields, expected in (({}, "check_lead"), ({"principal_id": "author"}, "check_lead"),
                                  ({"principal_id": "independent"}, "reuse")):
             self.apply({**role, **fields})
             self.assertEqual(full()["role"]["session"]["action"], expected)
@@ -138,13 +138,12 @@ class ReviewerTests(WorkflowCase):
         self.apply(candidate(version="v2", reuse_from=[source("prior", "v2")]))
         self.assertTrue(self.query(version="v2")["eligible"])
 
-    def test_tightening_policy_rechecks_identity_before_acceptance(self):
-        self.init(policy={"independent_review": False})
+    def test_review_cannot_be_disabled(self):
+        self.assertIn("policy.independent_review", self.init(policy={"independent_review": False})["missing"])
+        self.init()
+        self.error("INVALID_POLICY", lambda: self.apply({"op": "set_policy", "policy": {"independent_review": False}}, human=True))
         self.submitted()
-        self.assertTrue(self.query(by=identity("worker-a"))["eligible"])
-        self.assess(phase="acceptance", by=identity("worker-a"))
-        self.apply({"op": "set_policy", "policy": {"independent_review": True}})
-        self.error("REVIEWER_NOT_INDEPENDENT", lambda: self.apply({"op": "accept", "task_id": "a"}))
+        self.assertFalse(self.query(by=identity("worker-a"))["eligible"])
 
     def test_malformed_report_binding_fails_before_commit(self):
         self.init()

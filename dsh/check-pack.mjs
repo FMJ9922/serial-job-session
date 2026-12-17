@@ -33,6 +33,7 @@ const REQUIRED = new Set([
   'roles.json',
   'scripts/sjs.py',
   'scripts/sjs_store.py',
+  'scripts/sjs_migrate.py',
   'scripts/sjs_config.py',
   'scripts/sjs_context.py',
   'schemas/run.schema.json',

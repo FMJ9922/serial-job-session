@@ -1,6 +1,6 @@
 # 可选飞书多维表格镜像
 
-创建时询问是否需要；不需要时不导入模块、不探活、不访问网络。选择启用后明确 create 或 bind 及目标。使用现有本机 lark-cli；本 skill 不安装 CLI、不处理登录或秘密。可在 feishu.cli 配置字符串数组形式的既有命令前缀，包括项目认可的 PowerShell shim；不执行拼接的 shell 字符串。
+用户明确启用时才配置。未启用时不导入模块、不探活、不访问网络。选择启用后明确 create 或 bind 及目标。使用现有本机 lark-cli；本 skill 不安装 CLI、不处理登录或秘密。可在 feishu.cli 配置字符串数组形式的既有命令前缀，包括项目认可的 PowerShell shim；不执行拼接的 shell 字符串。
 
 绑定已有 Base：
 

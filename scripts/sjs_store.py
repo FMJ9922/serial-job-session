@@ -113,11 +113,11 @@ def load_run(instance):
     root = Path(instance).resolve()
     if not (root / "run.json").is_file():
         if (root / "INSTANCE.json").exists():
-            raise SJSError("UNSUPPORTED_PROTOCOL", "v5 requires a new instance; v3/v4 execution and migration are not provided")
+            raise SJSError("UNSUPPORTED_PROTOCOL", "v6 supports new instances and explicit v5 migration only")
         raise SJSError("INSTANCE_NOT_FOUND")
     require((root / "run.json").resolve().is_relative_to(root), "RUN_PATH_ESCAPE")
     run = read_json(root / "run.json")
-    require(run.get("schema") == "sjs-run/v5", "UNSUPPORTED_PROTOCOL")
+    require(run.get("schema") in {"sjs-run/v5", "sjs-run/v6"}, "UNSUPPORTED_PROTOCOL")
     return run
 
 
@@ -133,7 +133,7 @@ def _cached_state(root):
         require((Path(root) / "state.json").resolve().is_relative_to(Path(root).resolve()), "SNAPSHOT_PATH_ESCAPE")
         state = read_json(Path(root) / "state.json")
         checksum = state.pop("checksum")
-        require(state.get("schema") == "sjs-state/v5" and digest(state) == checksum, "SNAPSHOT_INVALID")
+        require(state.get("schema") in {"sjs-state/v5", "sjs-state/v6"} and digest(state) == checksum, "SNAPSHOT_INVALID")
         require(all(k in state for k in ("config", "commands", "cursors", "segments", "run_hash")), "SNAPSHOT_INVALID")
         return state
     except (OSError, ValueError, KeyError, TypeError, SJSError):
@@ -158,7 +158,7 @@ def _read_segment(root, rel, offset=0):
             try:
                 event = json.loads(raw)
                 checksum = event.pop("checksum")
-                require(event.get("schema") == "sjs-event/v5" and digest(event) == checksum, "EVENT_CHECKSUM_MISMATCH", path=rel, offset=start)
+                require(event.get("schema") in {"sjs-event/v5", "sjs-event/v6"} and digest(event) == checksum, "EVENT_CHECKSUM_MISMATCH", path=rel, offset=start)
             except (ValueError, KeyError, TypeError) as exc:
                 raise SJSError("CORRUPT_LOG", path=rel, offset=start) from exc
             require(event.get("stream") == rel.split("/")[-1].split("-")[0], "STREAM_MISMATCH", path=rel)
@@ -174,6 +174,12 @@ def _terminal_count(before, after):
 def _consume(state, event, rel, offset):
     require(event.get("seq") == state["revision"] + 1, "LOG_SEQUENCE_GAP", seq=event.get("seq"))
     require(event["command_id"] not in state["commands"], "DUPLICATE_COMMITTED_COMMAND")
+    if state["revision"]:
+        transition = event["schema"] == "sjs-event/v6" and state["schema"] == "sjs-state/v5"
+        if transition:
+            require(len(event["operations"]) == 1 and event["operations"][0]["op"] == "migrate_v6", "INVALID_MIGRATION")
+        else:
+            require(event["schema"].replace("event", "state") == state["schema"], "PROTOCOL_MISMATCH")
     after, _ = reduce_command(state, event, replay=True)
     stream = event["stream"]
     index = int(Path(rel).stem.split("-")[-1])
@@ -213,7 +219,9 @@ def load_snapshot(instance, *, verify_template=True):
     state = _cached_state(root)
     state = _tail(root, state or empty_state(), full=state is None)
     require(state.get("run_hash") == digest(run), "RUN_CONFIG_CHANGED", message="Creation config is immutable; use recorded policy changes or create a new instance")
+    require(state["schema"] == run["schema"].replace("run", "state"), "PROTOCOL_MISMATCH")
     if verify_template:
+        require(run["schema"] == "sjs-run/v6", "V5_READ_ONLY")
         require(same_template(state["config"].get("template"), template_identity()), "TEMPLATE_CHANGED", expected=state["config"].get("template"), actual=template_identity())
     return state
 
@@ -228,6 +236,7 @@ def rebuild(instance, *, persist=True):
             _save_state(root, state)
         return state
     if persist:
+        require_v6(root)
         with file_lock(private_dir(root) / "writer.lock"):
             return build()
     return build()
@@ -286,6 +295,7 @@ def _prepare(root, state, request):
     require(not changed_template or len(operations) == 1 and operations[0].get("op") == "rebind_template", "TEMPLATE_CHANGED")
     known_tasks = set(state["tasks"])
     for op in operations:
+        require(op.get("op") != "migrate_v6", "MIGRATION_COMMAND_ONLY")
         if op.get("op") == "initialize":
             raise SJSError("INITIALIZE_ONLY_AT_CREATION")
         if op.get("op") == "create":
@@ -304,7 +314,7 @@ def _prepare(root, state, request):
             op["sample"] = sjs_estimates.normalize_sample(op["sample"])
         if op.get("op") == "rebind_template":
             require(op.get("template") == template_identity(), "INVALID_TEMPLATE_IDENTITY")
-    command["schema"] = "sjs-event/v5"
+    command["schema"] = "sjs-event/v6"
     command["seq"] = state["revision"] + 1
     command["at"] = now()
     return command, None
@@ -313,8 +323,10 @@ def _prepare(root, state, request):
 def _commit(root, state, request):
     command, duplicate = _prepare(root, state, request)
     if duplicate:
+        duplicate["reporting"] = {"mode": state["config"]["policy"]["reporting"], "notify": False}
         return duplicate
     after, outcomes = reduce_command(state, command)
+    notice = reporting(after, command, outcomes)
     # All validation precedes the only authoritative write. A snapshot failure
     # after fsync is safe: subsequent reads replay this complete envelope.
     stream = command["stream"]
@@ -324,12 +336,35 @@ def _commit(root, state, request):
     after["segments"][stream]["count"] += _terminal_count(state, after) if stream == "tasks" else len(command["operations"])
     _rotate(root, after, stream)
     _save_state(root, after)
-    return {"ok": True, "revision": after["revision"], "command_id": command["command_id"], "outcomes": outcomes}
+    return {"ok": True, "revision": after["revision"], "command_id": command["command_id"],
+            "reporting": notice, "outcomes": outcomes}
+
+
+def reporting(state, command, outcomes):
+    mode = state["config"]["policy"]["reporting"]
+    ops = {op["op"] for op in command["operations"]}
+    denied = any(item.get("decision", {}).get("allowed") is False for item in outcomes)
+    terminal = any(state["tasks"].get(op.get("task_id"), {}).get("status") in TERMINAL
+                   for op in command["operations"] if op["op"] in {"accept", "cancel", "reject", "fail"})
+    urgent = denied or bool(ops & {"pause", "flag_risk", "resume", "release_pause"})
+    notify = urgent or terminal or "start" in ops
+    if mode == "detailed":
+        notify |= bool(ops - {"progress", "usage", "timing", "sync_receipt"})
+    elif mode == "milestones":
+        notify |= bool(ops & {"apply_direction", "revise_contract", "set_policy", "resolve_risk"})
+        notify |= any(op.get("milestone") is True for op in command["operations"])
+    review = [op["task_id"] for op in command["operations"]
+              if op["op"] == "progress" and "direction_trigger" in op]
+    return {"mode": mode, "notify": notify, "decision_pending": denied, "lead_review": review}
+
+
+def require_v6(root):
+    require(load_run(root)["schema"] == "sjs-run/v6", "V5_READ_ONLY")
 
 
 def apply_command(instance, request):
     root = Path(instance).resolve()
-    load_run(root)
+    require_v6(root)
     with file_lock(private_dir(root) / "writer.lock"):
         return _commit(root, load_snapshot(root, verify_template=False), request)
 
@@ -389,10 +424,10 @@ def initialize(instance, raw, *, dry_run=False, register=True):
             # Store only explicit parameters in the creation file. The first
             # log envelope captures effective defaults once for deterministic
             # replay, including after an explicit template rebind.
-            run = {**clean_config(raw), "schema": "sjs-run/v5", "instance_id": cfg["instance_id"],
+            run = {**clean_config(raw), "schema": "sjs-run/v6", "instance_id": cfg["instance_id"],
                    "workspace": cfg["workspace"], "template": cfg["template"]}
             atomic_json(staging / "run.json", run)
-            event = {"schema": "sjs-event/v5", "command_id": "initialize", "request_hash": digest(run),
+            event = {"schema": "sjs-event/v6", "command_id": "initialize", "request_hash": digest(run),
                      "seq": 1, "stream": "tasks", "at": now(),
                      "actor": {"kind": "human", "id": "explicit-creation-config"},
                      "operations": [{"op": "initialize", "config": cfg, "run_hash": digest(run)}]}
@@ -459,6 +494,7 @@ def recover(instance, *, dry_run=True, break_stale=False):
         return repairs
     if dry_run:
         return {"ok": True, "dry_run": True, "repairs": [{"path": p.relative_to(root).as_posix(), "offset": o, "bytes": len(b)} for p, o, b in inspect()]}
+    require_v6(root)
     with file_lock(private_dir(root) / "writer.lock", break_stale=break_stale):
         backups = []
         for path, offset, fragment in inspect():

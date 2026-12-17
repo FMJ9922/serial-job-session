@@ -1,5 +1,5 @@
 /**
- * Host half of the DSH bundle that ships serial-job-session v5.
+ * Host half of the DSH bundle that ships serial-job-session v6.
  *
  * The bundle does four things in the running Harness:
  *
@@ -67,9 +67,10 @@ export function checkInstallation(root = SKILL_ROOT) {
 
 /** Provider name reported in the skill catalog. */
 const PROVIDER = name
-/** Subcommands the v5 CLI accepts. */
+/** Subcommands the v6 CLI accepts. */
 const COMMANDS = [
   'init',
+  'migrate',
   'context',
   'context-budget',
   'reviewer-check',
@@ -313,6 +314,7 @@ export function buildArgs(args, usesStdin, settingsExtraArgs) {
     argv.push(flag, String(value))
   }
   push('--instance', args.instance)
+  push('--target', args.target)
   push('--route-key', args.routeKey)
   push('--workspace', args.workspace)
   push('--task-id', args.taskId)
@@ -581,6 +583,9 @@ const OP_LABELS = {
   pause: '暂停',
   release_pause: '解除暂停',
   progress: '进展',
+  flag_risk: '标记风险',
+  resolve_risk: '记录处置',
+  set_modules: '配置扩展',
   nest: '拆分',
   revise_contract: '修订合同',
   patch: '补证',
@@ -697,8 +702,16 @@ function hasBusinessChange(args) {
 export function reportReminder(args, value) {
   const command = typeof args?.command === 'string' ? args.command : ''
   if (value?.data?.duplicate === true) return ''
+  if (command === 'migrate') return args.dryRun
+    ? '[迁移预览] 集中确认授权、必确认事项、汇报和扩展设置。确认后沿用 preview_id 和真实 approval。'
+    : '[迁移完成] 说明新实例与原件位置，禁止旧版和新版同时同步同一目标。'
+  if (value?.data?.reporting?.notify === false && !hasDeniedDecision(value)) {
+    return value.data.reporting.lead_review?.length
+      ? '[方向复核] 主 Agent 核实约束来源、证据和替代路线。按项目授权处理，必要时再请用户决定。'
+      : ''
+  }
   if (command === 'apply' || command === 'start') {
-    if (command === 'apply' && !hasBusinessChange(args)) return ''
+    if (command === 'apply' && !value?.data?.reporting && !hasBusinessChange(args)) return ''
     if (hasDeniedDecision(value)) {
       return (
         '[向人类汇报] 先读 outcomes 里的 decision 和 reason，区分已生效与未推进的操作。' +
@@ -712,14 +725,15 @@ export function reportReminder(args, value) {
   }
   if (command === 'init') {
     return args?.dryRun === true
-      ? '[向人类汇报] 预检结果不是汇报：翻译成创建简报（北极星、模式、授权、失败处置、模块、预算），' +
+      ? '[向人类汇报] 预检结果不是汇报：翻译成创建简报（目标、授权、必确认事项、预算和已启用的模块），' +
           '只问一个确认问题并等待回答。'
       : '[向人类汇报] 先用创建简报复述北极星与全部创建环境，再说明实例路径、route_key 和下一步。'
   }
   if (command === 'context' || command === 'handoff') {
+    if (value?.data?.policy?.reporting) return ''
     return (
       '[向人类汇报] 恢复会话时：有当前任务就复述北极星、当前卡和上次进展；没有当前任务就说明暂停原因、' +
-      '可选卡和下一步，请用户选择或按模式选择。'
+      '可选卡和下一步，按授权范围选择。'
     )
   }
   if (command === 'reviewer-check' && value?.data?.eligible === false) {
@@ -752,7 +766,7 @@ export function buildFailureText(args, outcome) {
   let hint = '[向人类汇报] 不要只回复“命令失败”。说明错误码、已尝试动作和需要用户做什么。'
   if (/DECISIONS_REQUIRED/.test(detail)) {
     hint =
-      '[向人类汇报] DECISIONS_REQUIRED 表示创建参数缺失，不是普通失败：把 missing/choices/suggestions 逐项问用户，' +
+      '[向人类汇报] DECISIONS_REQUIRED 表示创建参数缺失，不是普通失败：把 missing/choices/suggestions 合并提问，只问缺失的必要信息，' +
       '不要自行选默认值，也不要原样重试。'
   } else if (/TEMPLATE_CHANGED/.test(detail)) {
     hint =
@@ -982,7 +996,7 @@ function buildTool(ctx) {
   return {
     name: 'sjs',
     description:
-      'Run the serial-job-session v5 CLI (scripts/sjs.py) inside the current session working directory. ' +
+      'Run the serial-job-session v6 CLI (scripts/sjs.py) inside the current session working directory. ' +
       'Start a handoff with command=context and view=recovery. Check the selected task, pause instructions and ' +
       'outstanding checks. Use view=full for details before acting within the current authorization. ' +
       'Check reviewer eligibility with reviewer-check before dispatch. The host verifies identity. ' +
@@ -992,10 +1006,8 @@ function buildTool(ctx) {
       'conversation, and never invent evidence. The CLI returns UTF-8 JSON; a non-zero exit is reported as a ' +
       'tool error carrying the CLI diagnostics. Interpreter, timeout and extra arguments come from the ' +
       'plugin settings page (Settings → 串行任务参数) unless the environment overrides them. ' +
-      'After every state-changing call (init/start/apply) send the user a short plain-language report before ' +
-      'the next tool call: what changed, task ids and titles, evidence or blockers, next step, and what the ' +
-      'human must decide. Read `outcomes` first — a successful call is not always business progress; ' +
-      '`allowed:false` means the task did not advance. The skill\'s reporting reference has the checkpoint list.',
+      'Use reporting.notify from the CLI to decide whether a user update is due. Respect explicit user requests. ' +
+      'Read outcomes first. A decision with allowed:false is pending. Never turn a risk flag into an automatic pause.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1005,12 +1017,13 @@ function buildTool(ctx) {
           type: 'string',
           enum: COMMANDS,
           description:
-            'init (create an instance, usually with dryRun first), context (read the bounded menu and current card), ' +
+            'init (create), migrate (copy v5 to v6 with target, preview_id and approval), context (read the bounded menu and current card), ' +
             'context-budget (estimate the selected Codex thread context remaining for a subagent task), ' +
             'reviewer-check (read-only eligibility for this candidate, inspect eligible and reason), ' +
             'start, apply (one command with operations), handoff, check (replay and validate), rebuild (reset the snapshot), ' +
             'recover (drop an uncommitted tail), stats, sync (optional module flush).',
         },
+        target: { type: 'string', description: 'New directory for offline migration. Preview with dryRun first.' },
         instance: {
           type: 'string',
           description: 'Instance directory, absolute or relative to the session working directory.',
@@ -1062,7 +1075,7 @@ function buildTool(ctx) {
         keysOnly: { type: 'boolean', description: 'List the keys of the object at pointer.' },
         since: { type: 'string', description: 'Return only records after this revision.' },
         maxChars: { type: 'integer', description: 'Context character budget for context/handoff.' },
-        dryRun: { type: 'boolean', description: 'Validate without writing (init, rebuild, recover).' },
+        dryRun: { type: 'boolean', description: 'Validate without writing (init, migrate, rebuild, recover).' },
         breakStaleLock: {
           type: 'boolean',
           description: 'Break a confirmed stale lock. Only after verifying its writer exited.',

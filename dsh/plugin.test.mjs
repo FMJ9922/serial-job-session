@@ -305,13 +305,14 @@ test('apply waits for services that mount later in the boot order', () => {
   ])
 })
 
-test('the tool schema exposes every v5 subcommand and the shared options', () => {
+test('the tool schema exposes every v6 subcommand and the shared options', () => {
   const { ctx, tools } = fakeContext()
   apply(ctx)
   const parameters = tools[0].parameters
   assert.deepEqual(parameters.required, ['command'])
   assert.deepEqual(parameters.properties.command.enum, [
     'init',
+    'migrate',
     'context',
     'context-budget',
     'reviewer-check',
@@ -553,8 +554,16 @@ test('report reminders skip duplicates and progress-only applies', () => {
   assert.ok(reportReminder({ command: 'init', dryRun: true }, { data: {} }).includes('创建简报'))
 })
 
+test('v6 follows CLI notices and passes a separate migration target', () => {
+  const action = { command: 'apply', input: { operations: [{ op: 'report' }] } }
+  assert.equal(reportReminder(action, { data: { reporting: { notify: false } } }), '')
+  assert.match(reportReminder(action, { data: { reporting: { notify: true } } }), /汇报/)
+  assert.deepEqual(buildArgs({ command: 'migrate', instance: 'old', target: 'new', dryRun: true }, false),
+    ['--instance', 'old', '--target', 'new', '--dry-run', 'migrate'])
+})
+
 test('failure text carries targeted reporting guidance', () => {
-  assert.ok(buildFailureText({ command: 'init' }, { code: 1, detail: 'DECISIONS_REQUIRED' }).includes('逐项问'))
+  assert.ok(buildFailureText({ command: 'init' }, { code: 1, detail: 'DECISIONS_REQUIRED' }).includes('合并提问'))
   assert.ok(buildFailureText({ command: 'apply' }, { code: 1, detail: 'TEMPLATE_CHANGED' }).includes('rebind'))
   for (const detail of ['PAUSE_ACTIVE', 'PAUSE_RELEASE_FORBIDDEN', 'PAUSE_NOT_ACTIVE', 'STALE_PAUSE', 'PAUSE_ID_REUSED']) {
     assert.match(buildFailureText({ command: 'apply' }, { code: 1, detail }), /有权者/)

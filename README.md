@@ -1,14 +1,8 @@
 简体中文 | [English](README.en.md)
 
-# serial-job-session v5
+# serial-job-session v6
 
-**面向跨天、跨周商业交付的 AI 辅助编排协议。**
-
-让长期重度 AI 工作持续对齐目标与验收标准。**关键事实落盘，交接有据，减少对聊天记忆和上下文压缩的依赖。**
-
-当工作超出一个 agent 的上下文，人往往需要反复拆任务、交代背景、协调执行者，并确认多轮返工之后的“完成”是否仍符合最初要求。serial-job-session 让 AI 辅助承担这些编排工作：把目标、任务合同、候选版本、评审、失败与下一步保存在项目中；续接时读取当前状态，按依赖推进，按约定标准验收。
-
-**允许调整路线，但调整要有依据，未完成的验收义务要明确承接。** 人可以选择人工主导、条件自治或全 AI，把参与方式和授权边界提前说清楚。
+让长期任务在授权范围内持续推进。主 Agent 管方向和独立验收，同一执行者从调查做到交付。以可独立验收的成果建卡，遇到证据冲突、反复失败或新增长期依赖才复核路线。
 
 ## 为谁而做
 
@@ -20,9 +14,9 @@
 
 1. **验收标准在多轮尝试后仍然有效。** 每次评审绑定合同版本与候选版本；新候选不能沿用旧验收。必验项失败、未知或没有证据引用时，分数再高也不能通过。删改原有必验项需要记录真实人类批准，并使旧候选与评估失效。
 2. **换会话、换执行者时有据可接。** 提议、执行中、候选、已验收和失败有不同状态。追加式记录保留历史，`context` / `handoff` 提供当前合同、依赖、反馈和下一步；接手不只依赖上一轮压缩出来的聊天摘要。
-3. **路线可以调整，欠下的验收不能静默消失。** 方向评估先记录备选、依据和未知，再按已选模式采纳。任务重排时，编排者需要明确原有未完成义务由哪些合同承接；原失败保留，失败依赖不能当作已通过。
-4. **人决定参与多少，关键变化保持可见。** 开工、方向和验收按人工主导、条件自治或全 AI 模式决策；关键节点要求用简报说明结果、依据、下一步和待决项。返工有上限，耗尽后按策略停止或继续独立任务，保留成果与恢复线索。
-5. **经过验证的方法可以复用。** 共享 skill 保存方法，项目实例保存参数和事实；经验带证据记录，方法升级显式接受。具体项目不需要复制整套流程，也不必在每次交接时重新讲完所有规则。
+3. **路线可以调整，欠下的验收不能静默消失。** 方向评估先记录备选、依据和未知，再核对授权与必确认事项。任务重排时，编排者需要明确原有未完成义务由哪些合同承接；原失败保留，失败依赖不能当作已通过。
+4. **用户明确边界。** 通过授权范围、停点和必确认事项约束自主执行。延期、返工和失败保留记录。默认在关键节点汇报。
+5. **证据失效时标记风险。** 主 Agent 判断影响和复验范围。已生效的暂停仍须逐项解除。
 
 ### 一个具体例子
 
@@ -55,24 +49,22 @@ python scripts/check_skill_integrity.py
 从共享示例选择并修改参数，先预检，再创建。实例必须在 skill 外；下面的路径均是占位示例：
 
 ```bash
-python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/manual.json --dry-run
-python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/manual.json
+python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/autonomous.json --dry-run
+python scripts/sjs.py init --instance <project>/.cursor/workflows/demo --input examples/autonomous.json
 python scripts/sjs.py context --view recovery --instance <project>/.cursor/workflows/demo
 ```
 
-创建时集中确认：决策模式；条件自治的风险和评分门槛；失败处置；是否启用估分计时和飞书同步。用户已明确的项目不重复询问。缺失模式会返回选项，不自动套用默认。
-
-示例分别为 [人工主导](examples/manual.json)、[条件自治](examples/conditional.json)、[全 AI](examples/full-ai.json)。**示例中的路径、评分和预算需要按实际任务确认，不能当作通用授权。**
+从[最小示例](examples/autonomous.json)开始，按实际需求调整授权路径、工具、停点和确认清单。CLI 校验结构化操作，宿主负责识别业务意图和执行边界。飞书、估分计时和上下文估算可独立启用。
 
 标准口令为 `route_key：意图`，如 `界面优化：推进`。宿主必须显式加载本 skill 或转发口令；`disable-model-invocation: true` 的含义见 [安装说明](INSTALL.md)。
 
-## 5.4 的暂停与复核
+## v6 的暂停与复核
 
 - `apply` 支持[暂停和逐项解除](references/pauses.md)。新 `block` 也会阻止开工和验收，旧日志保留原有语义。
 - 派工前用 [`reviewer-check`](references/review.md) 查询复核资格。验收评估须显式记录 `by`，复用历史成果时用 `reuse_from` 固定来源版本。
 - 在[工作流约束](references/constraints.md)中可选开启方向必须通过和逐级参数上限。默认决策和普通参数合并方式不变。
 
-已有 v5 实例升级后可先只读检查。首次写入前按[升级说明](INSTALL.md)审阅并显式重绑定。
+已有 v5 实例按[迁移说明](INSTALL.md)确认授权并创建副本。
 
 ## 在 DSH（DeepSeek Harness）中安装
 
@@ -89,7 +81,7 @@ python scripts/sjs.py context --view recovery --instance <project>/.cursor/workf
 
 ### 汇报节奏
 
-创建实例前，协议要求 agent 先给一屏创建简报（北极星、成功标准、范围、授权、模式、失败处置、模块、预算），只问一个确认问题；确认后才写实例。之后每个状态变化（建任务、开工、派工、提交候选、验收/返工/失败/阻塞、方向/拆分、收口）要求给出一条 2–6 行简报，固定写清「结论、依据、下一步、需要你」。非终态汇报同时写入 `progress`；终态和收口以实际生命周期事件为准，不伪造进展。5.2.0 引入方法变更，早期实例需审阅新方法后用带真实人类来源的 `rebind_template` 接受；5.2.0 → 5.2.1 仅改介绍与发布元数据，方法身份不变。5.2.2 补充任务命名与层级披露：对话以可读任务名为主，区分卡内批次、候选版本和返工；此前实例需审阅新方法并显式重绑定，保留旧 ID、历史与验收义务。
+`policy.reporting` 默认为 milestones，可选 minimal 或 detailed。CLI 的 `reporting.notify` 指示是否主动通知。汇报频率不影响用户审批、证据或可恢复记录。
 
 DSH 安装与使用细节见 [dsh/INTRO.md](dsh/INTRO.md)（[English](dsh/INTRO.en.md)）。
 
@@ -105,7 +97,7 @@ DSH 安装与使用细节见 [dsh/INTRO.md](dsh/INTRO.md)（[English](dsh/INTRO.
 
 面板还提供「检测环境」（探测解释器版本并验证 CLI 可启动）和只读信息（仓库目录、CLI 路径、skill 名、配置文件位置、版本、共享 `defaults.json` 摘要）。参数存放在 `$DSH_HOME`（默认 `~/.dsh`）下的 `serial-job-session.json`，由插件自己的 JSON 接口读写：`GET /serial-job-session/api/state`、`POST /serial-job-session/api/settings`、`POST /serial-job-session/api/probe`（仅同源、要求 JSON 请求体）。
 
-创建实例的选择（决策模式、门槛、失败处置、估分/飞书开关）仍在 `init` 时按治理确认，面板不提供这些开关——它们属于实例合同，不该被全局默认悄悄改掉。
+授权和汇报在项目级配置，面板不覆盖实例合同。
 
 两点与纯 skill 安装的差别：
 
@@ -135,21 +127,9 @@ run 是创建参数；tasks 与 direction 是追加式事实记录；state 是�
 
 默认每20张完成的顶层任务或512 KiB 封存任务分片；方向每20条或512 KiB 封存。阈值可配置，旧卡补丁追加到当前分片。日常上下文只读快照和新增记录，不扫描封存历史或证据。
 
-## 决策与复用
-
-- **人工主导**：人决定开工、方向和验收；agent 准备合同、证据与建议。
-- **条件自治**：agent 提议参数，人确认；逐项满足门槛、风险、授权和必验项后推进，否则留下判断数据转人工。
-- **全 AI**：授权与预算内由 agent 决策；低分或高风险不自动转人工。失败、未知和未覆盖的必验项仍如实记录。
-
-默认首次实现后最多返工3次；耗尽后保留成果、跳过失败任务并继续独立任务，也可选择停止。评分是判断，不是校准成功概率。
-
-编排器、评估者、worker、reviewer、提交者和经验整理者按需启用。同角色同领域优先续接已有 agent；句柄失效时用最小交接包恢复。独立 reviewer 不验收自己实现的候选。宿主会话复用与模型缓存是不同机制，不承诺固定节省比例。
-
-复杂任务可建议嵌套，按所选决策模式启用。默认深度2层、每父任务8个直接子任务；父任务必须等待必需子任务全部验收。估分计时、飞书 Base 镜像均在创建时询问并按需加载。
-
 ## 接口与文档
 
-唯一日常 CLI：init / context / context-budget / start / apply / handoff / check / rebuild / recover / stats / sync。支持 `--instance` 或通过注册表使用 `--route-key`，不全盘搜索实例。`context-budget` 只读 Codex 线程历史，估算派发子 agent 前的上下文余量。派工以 75% 为目标、50%–100% 为可接受区间，最近 3 张同类已验收任务的中位数低于 50% 时重新审视后续任务卡，详见 [上下文余量估算](references/context-budget.md)。
+`context` 和 `handoff` 默认先显示恢复摘要。使用 `--view full --task-id ID` 核对有效条款，`--pointer` 可读取单项。证据按引用核实。派工时可选用[上下文余量估算](references/context-budget.md)。
 
 - [事件与命令示例、恢复](references/runtime.md)
 - [汇报协议与模板](references/reporting.md)
@@ -160,6 +140,6 @@ run 是创建参数；tasks 与 direction 是追加式事实记录；state 是�
 
 ## 版本边界
 
-v5 是直接替换版本：不保留 v3/v4 执行器或迁移器。已有实例保持原处；需要旧版执行时使用原安装，新工作流创建 v5 实例。更新本仓不会扫描或改写其他项目的数据。
+v6 可以离线预览并显式迁移 v5。原实例保持只读，迁移生成独立副本。详见[安装与回退](INSTALL.md)。不支持 v3/v4。
 
 MIT；作者沈劢，版权归北京钛核互动信息技术有限公司。见 [LICENSE](LICENSE)、[署名](CREDITS.md)。

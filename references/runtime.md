@@ -1,10 +1,10 @@
-# v5 运行接口
+# v6 运行接口
 
 所有路径参数由调用者明确提供；workspace 默认是实例所在 Git 根，无 Git 时是实例父目录。授权路径和共享估分库路径相对 workspace。CLI 返回 UTF-8 JSON，失败非零退出；策略转人工是成功记录的一次决定，需检查 outcomes 中 allowed/reason。
 
 ## 初始化与读取
 
-`init --instance PATH --input 配置.json [--dry-run]` 验证选择。配置必须有 goal、route_key、authorization.paths、authorization.tools、policy.mode、modules.estimates、modules.feishu。条件自治还必须有 risk_ceiling、三个 thresholds 及真实 confirmation 来源。on_failure 默认 skip，但创建时仍向用户展示选项。其他默认值见共享 defaults.json。
+`init --instance PATH --input 配置.json [--dry-run]` 需要 goal、route_key、authorization.paths 与 authorization.tools。授权范围必须真实有效。汇报默认 milestones，扩展默认关闭。参数见[治理](governance.md)和 `defaults.json`。v5 使用[离线迁移](../INSTALL.md)。
 
 初始化生成四文件与实例外 `.serial-job-session/instances.json` 注册表；唯一 route_key 通过注册表定位。实例必须在共享 skill 目录外，包括其 output 子目录也不能作为运行实例。相对路径不依赖创建 skill 的本机位置。已存在目录和重复口令拒绝覆盖。
 
@@ -16,7 +16,9 @@
 
 大合同的额外条款及继承参数保留在完整视图。使用 `context --instance PATH --view full --task-id ID` 读取对应任务；取单个字段可加 `--pointer /task/contract/checks/0` 或 `--pointer /parameters/参数名`。对对象使用 `--pointer /parameters --keys-only` 可先列键名。JSON Pointer 中键名的 `~`、`/` 分别写成 `~0`、`~1`。跨调用核对 revision，变更后重新读取相关约束。开始执行或验收前读取适用的方法、授权例外与所引用的真实证据。
 
-显式读取视图和字段也适用于方法升级前的 v5 快照。精简视图的 `rebind_required` 表示写入前是否需要审阅新方法并显式重绑定。省略视图与字段选项时保留原有完整接口及其模板校验。`context --instance PATH [--task-id ID] [--role ROLE] [--domain DOMAIN] [--host-session SESSION] [--since REV] [--max-chars N]` 返回当前任务、直接依赖和相关经验。完整模式下 handoff 须点名 task-id。
+`context` 和 `handoff` 默认返回 recovery。读取 v5 返回 `migration_required:true`，禁止直接写入。`--view full` 返回完整合同与直接依赖。`--pointer` 默认选择完整视图。handoff 的完整视图需指定任务。可加 `--host-session`、`--since REV` 和 `--max-chars N`。
+
+`task.evidence_summary` 分列当前评估已有证据的检查、未验证必验项和后续步骤。`historical_progress` 表示缺少版本绑定或与当前版本不符。`evidence_risks` 列出未解决的风险。第三层按引用读取原件，核实环境、合同与候选。恢复视图不会自动读取原件。
 
 运行时不为找卡扫描目录。默认上下文预算12000字符，优先删减可选菜单和经验；合同、授权及约束不截断，超限明确告警。输出中的 evidence 是引用，不代表脚本读取或核实了证据正文。
 
@@ -37,7 +39,7 @@
 }
 ```
 
-随后用 assess 记录 phase=feasibility 的判断。判断结构见治理参考。`start --task-id 1 --command-id start-1` 是 start 操作的快捷形式；人工明确指令用 --human --actor 人类标识，agent 禁止自行冒充。
+需要记录可行性时用 assess 记录 phase=feasibility 的判断。判断结构见治理参考。`start --task-id 1 --command-id start-1` 是 start 操作的快捷形式；人工明确指令用 --human --actor 人类标识，agent 禁止自行冒充。
 
 实现者完成后 report：
 
@@ -61,7 +63,7 @@
 }
 ```
 
-`accept` 按当前模式收口。反馈使用 reject，记录 reason，最多重试配置次数；fail 直接标记失败，cancel 取消。preserved_results、recovery 可记录保留成果与续接方法，不自动修改业务文件。
+`accept` 按独立验收结果和必确认事项收口。反馈使用 reject，记录 reason，最多重试配置次数；fail 直接标记失败，cancel 取消。preserved_results、recovery 可记录保留成果与续接方法，不自动修改业务文件。
 
 ## 支持的操作
 
@@ -87,15 +89,19 @@
 
 工作流可以启用[方向必须通过及参数上限](constraints.md)。未配置的普通参数沿用原有合并顺序。
 
-## 输出与汇报
+## 事件触发方向复核
 
-工具输出是事实源，不是给人的汇报。每次 `init`、`apply`、`start`、`handoff` 后，按 [汇报](reporting.md) 把结果转成四段：结论、依据（任务 ID/标题、候选版本、证据路径）、下一步、需要你；有风险/未知时加一行。不要用 JSON 代替汇报。
+执行者报告反复失败、计划新增外部依赖、大规模重写或证据矛盾时，主 Agent 在本次 `progress` 中加 `direction_trigger`，值分别为 `stalled`、`external_dependency`、`rewrite`、`evidence_conflict`。summary 描述实际阻碍，next_steps 列最小验证。无需定时检查或增设审核卡。
 
-先读 `outcomes` 再写汇报：命令成功不等于业务推进成功。`start`/`accept` 返回 `allowed:false` 时任务仍是 ready/awaiting_acceptance；报告原因和需要人决定什么，不写“已开工/已完成”。`duplicate` 是原命令重试，不当作新进展。
+`reporting.lead_review` 提示主 Agent 核查，`direction_reviews` 在恢复时列出未处理事项。复核后用 `progress.direction_resolution` 记录处置依据。改变路线仍须走正式方向判断。普通进度更新不清除待复核事项，也不消耗重试额度。
 
-`progress` 除了给 handoff，也记录“人最近被告知什么”：`summary` 要一句能看懂的话，`questions`/`decisions`/`next_steps` 是可执行项。操作后仍是 ready/doing/awaiting_acceptance 时写一次；accepted/failed/cancelled 是终态，不能写，结论以生命周期事件为准，需要可复用恢复摘要时写有证据的 `knowledge`。不要把 `progress` 和同任务的终态操作放进同一条 apply。
+## 风险、模块和汇报
 
-用精简视图恢复时，第一条消息说明暂停或阻塞情况、当前卡或可选卡、上次实际进展与下一步。查看指定历史任务用 `context --view recovery --task-id ID`。
+`flag_risk` 提交 task_id、唯一 id、reason 和 evidence。该操作记录风险，保留验收和依赖状态。需要暂停时另用 `pause`。`resolve_risk` 引用同一 id 并提交处置 reason 和 evidence。完整视图的 `task.risk_history` 保留处置记录。
+
+用工作流级 `set_modules` 提供真实 approval 和 modules 对象。可切换 estimates、feishu、context_budget，首次启用时补足 estimates.library 或 feishu 绑定配置。已有飞书同步记录时禁止改指向。切换本身不访问外部服务。
+
+先读 `outcomes`，再按 `reporting.notify` 和[汇报规则](reporting.md)决定是否通知。未推进不能报完成。按需记录进度，终态不写 progress。
 
 ## 记录与恢复
 

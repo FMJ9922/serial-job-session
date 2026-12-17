@@ -1,4 +1,4 @@
-"""Observable v5 contracts: persistence, governance, nesting and context."""
+"""Observable v6 contracts: persistence, governance, nesting and context."""
 from __future__ import annotations
 
 import copy
@@ -18,11 +18,11 @@ import sjs_context as context
 import sjs_store as store
 
 
-def configuration(mode="full_ai", **extra):
+def configuration(mode=None, **extra):
     value = {"goal": "Deliver the agreed feature", "route_key": "demo", "authorization": {"paths": ["."], "tools": ["shell", "unity"]},
-             "policy": {"mode": mode}, "modules": {"estimates": False, "feishu": False}}
-    if mode == "conditional":
-        value["policy"].update(risk_ceiling="medium", thresholds={"feasibility": 85, "direction": 90, "acceptance": 95}, confirmation="user-message:1")
+             "policy": {}, "modules": {"estimates": False, "feishu": False}}
+    if mode == "manual":
+        value["policy"]["confirm"] = ["start", "accept", "nest", "apply_direction"]
     return config.merge(value, extra)
 
 
@@ -47,7 +47,7 @@ class WorkflowCase(unittest.TestCase):
         self.integrity.start()
         self.addCleanup(self.integrity.stop)
 
-    def init(self, mode="full_ai", **extra):
+    def init(self, mode=None, **extra):
         return store.initialize(self.root, configuration(mode, **extra))
 
     def state(self):
@@ -92,11 +92,12 @@ class InitializationTests(WorkflowCase):
         raw = configuration()
         raw.pop("policy")
         raw["modules"] = {}
-        result = store.initialize(self.root, raw)
-        self.assertEqual(result["missing"], ["policy.mode", "modules.estimates", "modules.feishu"])
-        self.assertFalse(self.root.exists())
-        self.assertNotIn("policy.mode", result["suggestions"])
-        self.assertTrue(store.initialize(self.root, configuration(), dry_run=True)["ok"])
+        result = store.initialize(self.root, raw, dry_run=True)
+        self.assertEqual(result["config"]["policy"]["reporting"], "milestones")
+        self.assertNotIn("mode", result["config"]["policy"])
+        self.assertFalse(any(result["config"]["modules"].values()))
+        raw.pop("authorization")
+        self.assertIn("authorization.paths", store.initialize(self.root, raw)["missing"])
         self.assertFalse(self.root.exists())
 
     def test_only_four_files_and_route_index(self):
@@ -105,18 +106,15 @@ class InitializationTests(WorkflowCase):
                          ["records/direction-000001.jsonl", "records/tasks-000001.jsonl", "run.json", "state.json"])
         self.assertEqual(store.resolve_route(" D E M O ", self.base), self.root)
 
-    def test_conditional_parameters_must_be_explicit(self):
-        raw = configuration("manual")
-        raw["policy"]["mode"] = "conditional"
-        result = store.initialize(self.root, raw)
-        self.assertIn("policy.thresholds.acceptance", result["missing"])
-        self.assertIn("policy.confirmation", result["missing"])
+    def test_legacy_policy_requires_migration(self):
+        for key in ("mode", "risk_ceiling", "thresholds", "confirmation"):
+            self.error("LEGACY_POLICY_REQUIRES_MIGRATION", lambda: self.init(policy={key: "old"}))
 
     def test_zero_false_and_empty_arrays_survive(self):
-        self.init(policy={"max_retries": 0, "independent_review": False}, authorization={"tools": []}, note="  ")
+        self.init(policy={"max_retries": 0, "direction_must_pass": False}, authorization={"tools": []}, note="  ")
         cfg = self.state()["config"]
         self.assertEqual(cfg["policy"]["max_retries"], 0)
-        self.assertIs(cfg["policy"]["independent_review"], False)
+        self.assertIs(cfg["policy"]["direction_must_pass"], False)
         self.assertEqual(cfg["authorization"]["tools"], [])
         self.assertNotIn("note", json.loads((self.root / "run.json").read_text()))
 
@@ -381,20 +379,14 @@ class GovernanceTests(WorkflowCase):
         self.apply({"op": "accept", "task_id": "a"}, human=True)
         self.assertEqual(self.state()["tasks"]["a"]["status"], "accepted")
 
-    def test_conditional_threshold_boundary_and_risk_are_separate(self):
-        self.init("conditional")
+    def test_human_checkpoint_cannot_be_overridden_by_score(self):
+        self.init(policy={"confirm": ["accept"]})
         self.apply(create())
-        self.assess(score=84.9)
-        self.assertEqual(self.start()["outcomes"][0]["decision"]["reason"], "below_threshold")
-        self.assess(score=100, risk="high")
-        self.assertEqual(self.start()["outcomes"][0]["decision"]["reason"], "risk_exceeded")
-        self.assess(score=85, risk="medium")
         self.assertTrue(self.start()["outcomes"][0]["decision"]["allowed"])
         self.report()
-        self.assess(phase="acceptance", score=94.9)
+        self.assess(phase="acceptance", score=100)
         self.assertFalse(self.apply({"op": "accept", "task_id": "a"})["outcomes"][0]["decision"]["allowed"])
-        self.assess(phase="acceptance", score=95)
-        self.apply({"op": "accept", "task_id": "a"})
+        self.apply({"op": "accept", "task_id": "a"}, human=True)
         self.assertEqual(self.state()["tasks"]["a"]["status"], "accepted")
 
     def test_full_ai_records_low_score_high_risk_without_human_pause(self):
@@ -463,15 +455,14 @@ class GovernanceTests(WorkflowCase):
 
     def test_task_policy_override_is_scoped_and_relaxation_needs_human(self):
         self.init("manual")
-        self.error("POLICY_RELAXATION_REQUIRES_HUMAN", lambda: self.apply(create(policy={"mode": "full_ai"})))
-        self.apply(create(policy={"mode": "full_ai"}), create("b"), human=True)
-        self.assess()
-        self.assertTrue(self.start()["outcomes"][0]["decision"]["allowed"])
+        self.error("WORKFLOW_POLICY_ONLY", lambda: self.apply(create(policy={"confirm": []})))
+        self.error("POLICY_RELAXATION_REQUIRES_HUMAN", lambda: self.apply(create(policy={"max_retries": 4})))
+        self.apply(create(policy={"max_retries": 4}), create("b"), human=True)
+        self.assertEqual(self.state()["config"]["policy"]["max_retries"], 3)
         self.assertFalse(self.start("b")["outcomes"][0]["decision"]["allowed"])
-        self.assertEqual(self.state()["config"]["policy"]["mode"], "manual")
 
     def test_direction_is_assessed_separately_then_applied(self):
-        self.init("conditional")
+        self.init(policy={"confirm": ["apply_direction"]})
         data = assessment("direction", score=89, route="route-b", candidates=["route-a", "route-b"])
         self.apply({"op": "assess_direction", "assessment": data})
         self.assertIsNone(self.state()["route"])

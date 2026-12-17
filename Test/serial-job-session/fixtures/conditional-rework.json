@@ -2,7 +2,7 @@
   "mode": "conditional",
   "steps": [
     {"action": "create", "id": "ui"},
-    {"action": "assess", "id": "ui", "score": 84},
+    {"action": "assess", "id": "ui", "score": 84, "conclusion": "blocking"},
     {"action": "start", "id": "ui", "allowed": false},
     {"action": "assess", "id": "ui", "score": 85},
     {"action": "start", "id": "ui", "allowed": true},

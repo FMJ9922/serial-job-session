@@ -24,19 +24,20 @@ class ConstraintTests(WorkflowCase):
         result = self.apply({"op": "apply_direction", "assessment_id": data["id"]}, human=human)
         return result["outcomes"][0]["decision"]
 
-    def test_existing_full_ai_behavior_remains_the_default(self):
+    def test_blocking_assessment_prevents_automatic_adoption(self):
         self.init(parameters=samples(0))
         self.apply(create(parameters=samples(1)))
         view = context.build_context(self.state(), task_id="a")
         self.assertEqual(view["parameters"], samples(1))
         self.assertNotIn("parameter_constraints", view)
-        self.assertTrue(self.choose("blocking")["allowed"])
+        self.assertFalse(self.choose("blocking")["allowed"])
+        self.assertTrue(self.choose("uncertain")["allowed"])
         self.assertEqual(self.state()["route"]["route"], "A")
         self.assertEqual(store.rebuild(self.root, persist=False), self.state())
 
-    def test_direction_pass_does_not_bypass_conditional_thresholds(self):
-        self.init("conditional", policy={"direction_must_pass": True})
-        self.assertEqual(self.choose("pass"), {"allowed": False, "reason": "below_threshold"})
+    def test_direction_pass_does_not_bypass_confirmation(self):
+        self.init(policy={"direction_must_pass": True, "confirm": ["apply_direction"]})
+        self.assertEqual(self.choose("pass"), {"allowed": False, "reason": "human_decision"})
         self.assertTrue(self.choose("pass", human=True)["allowed"])
 
     def test_approval_requires_both_identity_and_source_as_nonblank_text(self):
@@ -64,7 +65,8 @@ class ConstraintTests(WorkflowCase):
         relax = {"op": "set_policy", "policy": {"direction_must_pass": False}}
         self.error("POLICY_RELAXATION_REQUIRES_HUMAN", lambda: self.apply(relax))
         self.apply(relax, human=True)
-        self.assertTrue(self.choose("blocking")["allowed"])
+        self.assertFalse(self.choose("blocking")["allowed"])
+        self.assertTrue(self.choose("uncertain")["allowed"])
         self.assertEqual(store.rebuild(self.root, persist=False), self.state())
 
     def test_invalid_opt_in_rules_do_not_silently_disappear(self):

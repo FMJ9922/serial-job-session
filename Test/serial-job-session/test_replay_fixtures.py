@@ -20,9 +20,7 @@ class ReplayTests(unittest.TestCase):
         fixture = json.loads((Path(__file__).parent / "fixtures" / (name + ".json")).read_text())
         with tempfile.TemporaryDirectory() as temporary, mock.patch("check_skill_integrity.check_manifest", return_value={"ok": True}):
             instance = Path(temporary) / "flow"
-            policy = {"mode": fixture["mode"]}
-            if policy["mode"] == "conditional":
-                policy.update(risk_ceiling="medium", thresholds={"feasibility": 85, "direction": 90, "acceptance": 95}, confirmation="fixture explicit human instruction")
+            policy = {"confirm": ["start", "accept"]} if fixture["mode"] == "manual" else {}
             store.initialize(instance, {"goal": "Fix agreed UI", "route_key": "replay", "authorization": {"paths": ["."], "tools": ["shell"]},
                 "policy": policy, "modules": {"estimates": False, "feishu": False}, "rotation": {"tasks": 1}})
             for index, step in enumerate(fixture["steps"]):
@@ -35,7 +33,7 @@ class ReplayTests(unittest.TestCase):
                         op["parent_id"] = step["parent"]
                 elif action in {"assess", "review"}:
                     phase = "acceptance" if action == "review" else "feasibility"
-                    data = {"id": "assessment-" + str(index), "score": step["score"], "risk": step.get("risk", "low"), "conclusion": "pass",
+                    data = {"id": "assessment-" + str(index), "score": step["score"], "risk": step.get("risk", "low"), "conclusion": step.get("conclusion", "pass"),
                             "evidence": ["artifacts/observed.png"], "unknowns": [], "rationale": "fixture observation", "recovery_cost": "isolated reversible write"}
                     if action == "review":
                         task = state["tasks"][task_id]

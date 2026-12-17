@@ -1,4 +1,4 @@
-"""Read-only reviewer eligibility and shared checks for the v5 reducer."""
+"""Read-only reviewer eligibility and shared checks for the v6 reducer."""
 from __future__ import annotations
 
 import copy

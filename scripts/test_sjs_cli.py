@@ -59,13 +59,13 @@ class CliTests(unittest.TestCase):
             for invalid in ("/parameters/missing", array_pointer + "/-1", array_pointer + "/01", "/parameters/bad~2escape"):
                 with self.subTest(pointer=invalid):
                     self.assertFalse(cli("context", extra=(*args, invalid), expected=1)["ok"])
-            handoff = cli("handoff", extra=("--task-id", "a", "--role", "worker"))
+            handoff = cli("handoff", extra=("--task-id", "a", "--role", "worker", "--view", "full"))
             self.assertEqual(handoff["task"]["progress"]["summary"], "Baseline ready")
             self.assertEqual(cli("handoff", extra=("--task-id", "a", "--role", "worker", "--view", "full")), handoff)
-            self.assertEqual(cli("handoff", expected=1)["error"], "TASK_ID_REQUIRED")
+            self.assertEqual(cli("handoff", extra=("--view", "full"), expected=1)["error"], "TASK_ID_REQUIRED")
             for name in ("context", "handoff"):
                 recovered = cli(name, extra=("--view", "recovery"))
-                self.assertEqual(recovered["schema"], "sjs-recovery/v5")
+                self.assertEqual(recovered["schema"], "sjs-recovery/v6")
                 self.assertEqual(recovered["task_id"], "a")
                 self.assertEqual(recovered["task"]["progress"], handoff["task"]["progress"])
                 self.assertFalse(recovered["dispatch"]["allowed"])

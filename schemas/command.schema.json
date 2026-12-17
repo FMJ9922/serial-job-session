@@ -1,5 +1,5 @@
 {
-  "$id": "sjs-command/v5",
+  "$id": "sjs-command/v6",
   "type": "object",
   "required": ["command_id", "expected_revision", "actor", "operations"],
   "properties": {
