@@ -1,7 +1,7 @@
 {
   "schema": "serial-job-session-integrity/v1",
-  "protocol_version": "6.1.0",
-  "generated_at": "2026-12-28T20:49:40+08:00",
+  "protocol_version": "6.1.1",
+  "generated_at": "2026-12-28T21:42:33+08:00",
   "files": {
     "CREDITS.md": "0ee6eed00d0e954ab122767059677662feea7c66f60e6c45bb04cd97d4e1bc88",
     "defaults.json": "f60c0ea2f5da81798ae3a17d374be424a94bdcd9df3259f3819e31667fe36f82",
@@ -54,6 +54,6 @@
     "scripts/test_sjs_v5.py": "f4ab35bc13e7acb079475c5d4ab2e36b636dccbd0ee94f23bbb1ed3690c805d4",
     "scripts/test_sjs_v6.py": "225d51488a8b54f39834d70baa99227dc8e54bb5b3591b979be96051a04bfde3",
     "SKILL.md": "84eac021818ee214050b2c4e33b46087c34fb625be39782ce9c69966a9309b61",
-    "VERSION": "0fd114b03452dc32b26bcb9f1094cb19bf4e3a477cd04cfe91f4a87e19fac5c1"
+    "VERSION": "0baf36f9c3ef9d8b4833833e1d633707965c9850f69f04dd96712672b9e75cc0"
   }
 }

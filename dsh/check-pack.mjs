@@ -47,6 +47,8 @@ const REQUIRED = new Set([
   'dsh/locale/zh.json',
   'dsh/INTRO.md',
   'dsh/INTRO.en.md',
+  'dsh/integrations/telemetry/README.md',
+  'dsh/integrations/telemetry/sjs_telemetry.py',
 ])
 
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
