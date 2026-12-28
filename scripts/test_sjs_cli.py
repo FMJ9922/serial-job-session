@@ -40,6 +40,15 @@ class CliTests(unittest.TestCase):
                            "actor": {"id": "controller", "kind": "agent"}, "operations": list(ops)})
             apply(create(), {"op": "assess", "task_id": "a", "phase": "feasibility", "assessment": assessment()},
                   {"op": "progress", "task_id": "a", "summary": "Baseline ready", "next_steps": ["Implement candidate"]})
+            before = {p: p.read_bytes() for p in instance.rglob("*") if p.is_file()}
+            preview = cli("preflight", extra=("--task-id", "a"))
+            self.assertEqual(preview["tasks"]["a"]["verdict"], "eligible")
+            self.assertFalse(preview["reserves_resources"])
+            brief = cli("context", extra=("--view", "summary", "--task-id", "a"))
+            self.assertEqual(brief["task"]["progress"]["next_steps"], ["Implement candidate"])
+            self.assertEqual(brief["preflight"]["eligible"], ["a"])
+            self.assertIn("authorization", brief)
+            self.assertEqual(before, {p: p.read_bytes() for p in instance.rglob("*") if p.is_file()})
             cli("start", extra=("--task-id", "a", "--command-id", "start-a"))
             details = {"data/v1": {"turn~out": ["initial", "confirmed"]}, "bad~2escape": True}
             apply({"op": "set_parameters", "task_id": "a", "parameters": details, "reason": "Import fixture"})

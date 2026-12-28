@@ -8,6 +8,7 @@ from sjs_config import (prepare_config, RISKS, WORKFLOW_ONLY_POLICY, SJSError, c
                         digest, effective_policy, human, merge, number,
                         parameter_constraints, policy_errors, require, within)
 from sjs_pauses import PAUSE_CONTROLS, RECORD_ONLY, change_pause, require_unpaused
+from sjs_resources import TRANSFERS, Occupancy, check_transfer, transfer
 from sjs_review import REVIEW_SCHEMA, recorded_reviewer, report_contributors, require_reviewer, valid_id
 
 STATUSES = ("ready", "doing", "awaiting_acceptance", "accepted", "failed", "cancelled")
@@ -106,6 +107,19 @@ def _validate_existing_caps(cfg, tasks):
             parameter_constraints(cfg, task, tasks)
 
 
+def _validate_radar_parameters(parameters):
+    if "task_radar" not in parameters:
+        return
+    radar = parameters["task_radar"]
+    require(isinstance(radar, dict), "INVALID_TASK_RADAR")
+    if "estimated_hours" in radar:
+        require(number(radar["estimated_hours"]) and radar["estimated_hours"] > 0,
+                "INVALID_TASK_RADAR_ESTIMATE")
+    if "difficulty" in radar:
+        value = radar["difficulty"]
+        require(number(value, .5, 5) and (2 * value) % 1 == 0, "INVALID_TASK_RADAR_DIFFICULTY")
+
+
 def _validate_contract(contract):
     require(isinstance(contract, dict) and contract.get("goal"), "CONTRACT_GOAL_REQUIRED")
     checks = contract.get("checks")
@@ -149,27 +163,37 @@ def _check_scope(cfg, task, parent=None):
     require(set(task["tools"]) <= set(tools), "TOOL_NOT_AUTHORIZED")
 
 
-def _start_resources(state, task):
-    cfg = state["config"]
-    active = [t for t in state["tasks"].values()
-              if t["id"] != task["id"] and t["status"] in {"doing", "awaiting_acceptance"}
-              and not any(c.get("parent_id") == t["id"] and c["status"] not in TERMINAL for c in state["tasks"].values())
-              and t["id"] not in ancestors(state, task)]
-    require(len(active) < cfg["limits"]["max_parallel"], "PARALLEL_LIMIT")
-    for other in active:
-        require(not set(task["resources"]) & set(other["resources"]), "RESOURCE_BUSY", owner=other["id"])
-        overlap = any(within(p, other["paths"], cfg["workspace"]) or within(q, task["paths"], cfg["workspace"])
-                      for p in task["paths"] for q in other["paths"])
-        require(not overlap, "WRITE_SCOPE_OVERLAP", owner=other["id"])
+def _start_resources(state, task, occupancy=None):
+    (occupancy or Occupancy(state)).check(task, ancestors(state, task))
 
 
-def _budget(state, now, task):
+def start_decision(state, task, actor, now, approval=None, *, occupancy=None, reacquire=False):
+    """The common read/write decision. Callers prepare the template and overrides first."""
+    require_unpaused(state, task)
+    require(task is not None, "TASK_NOT_READY")
+    if reacquire:
+        require(task["status"] == "doing" and task.get("resource_yield"), "RESOURCES_NOT_YIELDED")
+        _check_scope(state["config"], task)
+    else:
+        require(task["status"] == "ready", "TASK_NOT_READY")
+    missing = blocked_dependencies(state, task)
+    require(not missing, "DEPENDENCY_BLOCKED", dependencies=missing)
+    require(all(state["tasks"][p]["status"] == "doing" for p in ancestors(state, task)), "PARENT_NOT_ACTIVE")
+    _budget(state, now, task, reacquire=reacquire)
+    policy = effective_policy(state["config"], task, state["tasks"])
+    verdict = decision(policy, "start", task["assessments"].get("feasibility"), actor, approval)
+    if verdict["allowed"]:
+        _start_resources(state, task, occupancy)
+    return verdict
+
+
+def _budget(state, now, task, *, reacquire=False):
     cfg = state["config"]
     budget = cfg.get("budget", {})
     require(not state["halted"], "WORKFLOW_HALTED")
     if budget.get("deadline"):
         require(datetime.fromisoformat(now) <= datetime.fromisoformat(budget["deadline"]), "DEADLINE_EXCEEDED")
-    if budget.get("max_tasks") is not None and not task.get("parent_id"):
+    if not reacquire and budget.get("max_tasks") is not None and not task.get("parent_id"):
         started = sum(bool(t.get("started_at")) and not t.get("parent_id") for t in state["tasks"].values())
         require(started < budget["max_tasks"], "TASK_BUDGET_EXHAUSTED")
     if budget.get("max_tokens") is not None:
@@ -199,9 +223,14 @@ def reduce_command(state, command, *, replay=False):
                 op.setdefault("pause_id", f"block-{seq}-{index}")
                 op.setdefault("source", command["command_id"])
                 op.setdefault("resume_when", "Confirm the recorded blocker is resolved")
-            if name not in RECORD_ONLY and name not in PAUSE_CONTROLS:
-                target = result["tasks"].get(op.get("parent_id")) if name == "create" else task
+            target = result["tasks"].get(op.get("parent_id")) if name == "create" else task
+            if name not in RECORD_ONLY and name not in PAUSE_CONTROLS and name != "yield_resources":
                 require_unpaused(result, target)
+            if target and name not in PAUSE_CONTROLS and name not in TRANSFERS:
+                if target.get("resource_yield") and name not in (RECORD_ONLY | {"cancel", "fail"}):
+                    raise SJSError("RESOURCES_YIELDED", task_id=target["id"])
+                if target.get("resource_epoch") and name not in {"flag_risk", "invalidate_role"}:
+                    require(op.get("expected_epoch") == target["resource_epoch"], "STALE_RESOURCE_EPOCH")
         if name == "initialize":
             if not replay:
                 require(result["revision"] == 0, "ALREADY_INITIALIZED")
@@ -235,6 +264,7 @@ def reduce_command(state, command, *, replay=False):
                     _validate_policy_change(effective_policy(cfg, parent, result["tasks"]), policy,
                                             actor, op.get("approval"), task_scope=True)
                 require(isinstance(op.get("parameters", {}), dict), "INVALID_PARAMETERS")
+                _validate_radar_parameters(op.get("parameters", {}))
             scopes = parent if parent else cfg["authorization"]
             task = {"id": key, "title": op.get("title", op["contract"]["goal"]),
                     "contract": copy.deepcopy(op["contract"]), "contract_version": 1,
@@ -282,21 +312,21 @@ def reduce_command(state, command, *, replay=False):
             task["assessments"][phase] = data
             task["used_assessment_ids"].append(data["id"])
         elif name == "start":
-            if not replay:
-                require(task is not None and task["status"] == "ready", "TASK_NOT_READY")
-                require(not blocked_dependencies(result, task), "DEPENDENCY_BLOCKED", dependencies=blocked_dependencies(result, task))
-                require(all(result["tasks"][p]["status"] == "doing" for p in ancestors(result, task)), "PARENT_NOT_ACTIVE")
-                _budget(result, now, task)
-            evaluated = task["assessments"].get("feasibility")
-            verdict = op.get("verdict") if replay else decision(effective_policy(cfg, task, result["tasks"]), "start", evaluated, actor, op.get("approval"))
+            verdict = op["verdict"] if replay else start_decision(result, task, actor, now, op.get("approval"))
             op["verdict"] = verdict
             if verdict["allowed"]:
-                if not replay:
-                    _start_resources(result, task)
                 task.update(status="doing", started_at=now, blocked_reason=None)
             else:
                 task["blocked_reason"] = verdict["reason"]
             outcomes.append({"task_id": task["id"], "decision": verdict})
+        elif name in TRANSFERS:
+            if not replay:
+                require(len(operations) == 1, "RESOURCE_TRANSFER_MUST_BE_SINGLE")
+                check_transfer(result, task, op)
+                if name == "reacquire_resources":
+                    verdict = start_decision(result, task, actor, now, op.get("approval"), reacquire=True)
+                    require(verdict["allowed"], "RESOURCE_RESUME_DENIED", reason=verdict.get("reason"))
+            outcomes.append(transfer(result, task, op, seq))
         elif name == "report":
             if not replay:
                 require(task is not None and task["status"] in {"doing", "awaiting_acceptance"}, "TASK_NOT_DOING")
@@ -488,12 +518,19 @@ def reduce_command(state, command, *, replay=False):
                 require(slot and op.get("role") in ROLES and op.get("domain") and op.get("handle") and op.get("host_session"), "ROLE_BINDING_REQUIRED")
                 require("principal_id" not in op or valid_id(op["principal_id"]), "INVALID_PRINCIPAL_ID")
                 op["review_schema"] = REVIEW_SCHEMA
+                if task and op["role"] == "worker" and "model" in op:
+                    require(task["status"] not in TERMINAL, "TASK_NOT_ACTIVE")
+                    require(isinstance(op["model"], str) and 0 < len(op["model"].strip()) <= 70,
+                            "INVALID_WORKER_MODEL")
                 if cfg.get("budget", {}).get("max_active_agents") is not None:
                     active = sum(v["status"] == "active" and k != slot for k, v in result["roles"].items())
                     require(active < cfg["budget"]["max_active_agents"], "AGENT_BUDGET_EXHAUSTED")
             result["roles"][slot] = {k: op[k] for k in ("role", "domain", "handle", "host_session")}
             if op.get("review_schema") == REVIEW_SCHEMA and "principal_id" in op:
                 result["roles"][slot]["principal_id"] = op["principal_id"]
+            if task and op["role"] == "worker" and isinstance(op.get("model"), str):
+                result["roles"][slot].update(task_id=task["id"], attempt=task["attempt"],
+                                             contract_version=task["contract_version"], model=op["model"].strip())
             result["roles"][slot].update(status="active", definition_version=2 if command.get("schema") == "sjs-event/v6" else 1, seq=seq)
         elif name == "set_overrides":
             if not replay:
@@ -507,6 +544,7 @@ def reduce_command(state, command, *, replay=False):
             if not replay:
                 require("task_id" not in op or task is not None, "TASK_NOT_FOUND")
                 require(isinstance(op.get("parameters"), dict) and op.get("reason"), "INVALID_PARAMETERS")
+                _validate_radar_parameters(op["parameters"])
                 for pointer in cfg["policy"].get("capped_parameters", []):
                     updated = capped_value(op["parameters"], pointer)
                     previous = capped_value(target.get("parameters", {}), pointer)

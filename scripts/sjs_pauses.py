@@ -49,12 +49,15 @@ def change_pause(state, op, actor, seq, *, replay):
         if not replay:
             require(key not in pauses and key not in released, "PAUSE_ID_REUSED", pause_id=key)
             require(_text(op.get("resume_when")), "RESUME_CONDITION_REQUIRED")
+            require("human_action" not in op or _text(op["human_action"]), "INVALID_HUMAN_ACTION")
             if task_id is not None:
                 task = state["tasks"].get(task_id)
                 require(task and task["status"] in ("ready", "doing", "awaiting_acceptance"), "TASK_NOT_ACTIVE")
         record = {"pause_id": key, "scope": scope, "task_id": task_id, "version": seq,
                   "reason": op["reason"], "source": op["source"], "resume_when": op["resume_when"],
                   "placed_by": copy.deepcopy(actor)}
+        if "human_action" in op:
+            record["human_action"] = op["human_action"]
         if "approval" in op:
             record["approval"] = copy.deepcopy(op["approval"])
         pauses[key] = record

@@ -12,7 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEGACY_POLICY = {"mode", "risk_ceiling", "thresholds", "confirmation"}
 REPORTING = ("minimal", "milestones", "detailed")
-CONFIRMABLE = ("start", "nest", "apply_direction", "accept", "report", "revise_contract", "cancel", "fail", "reject")
+CONFIRMABLE = ("start", "nest", "apply_direction", "accept", "report", "revise_contract", "cancel",
+               "fail", "reject", "yield_resources", "reacquire_resources")
 RISKS = {"low": 0, "medium": 1, "high": 2}
 WORKFLOW_ONLY_POLICY = {"reporting", "confirm", "direction_must_pass", "capped_parameters"}
 

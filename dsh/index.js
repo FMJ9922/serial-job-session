@@ -52,6 +52,8 @@ export const REQUIRED_RUNTIME_FILES = [
   'defaults.json',
   'skill-integrity.json',
   'scripts/sjs.py',
+  'scripts/sjs_resources.py',
+  'scripts/sjs_preflight.py',
 ]
 
 /**
@@ -74,6 +76,7 @@ const COMMANDS = [
   'context',
   'context-budget',
   'reviewer-check',
+  'preflight',
   'start',
   'apply',
   'handoff',
@@ -582,6 +585,8 @@ const OP_LABELS = {
   block: '阻塞',
   pause: '暂停',
   release_pause: '解除暂停',
+  yield_resources: '交还资源',
+  reacquire_resources: '重新取得资源',
   progress: '进展',
   flag_risk: '标记风险',
   resolve_risk: '记录处置',
@@ -630,6 +635,7 @@ export function describeCall(args) {
   if (command === 'context') return `${base} · 读取当前任务`
   if (command === 'context-budget') return `${base} · 估算上下文余量`
   if (command === 'reviewer-check') return `${base} · 查询任务 ${args.input?.task_id ?? '?'} 的复核资格`
+  if (command === 'preflight') return `${base} · 检查开工条件`
   if (command === 'start') return `${base} · 任务 ${args.taskId ?? '?'}`
   if (command === 'handoff') return `${base} · 任务 ${args.taskId ?? '?'}`
   if (command === 'check') return `${base} · 校验实例`
@@ -1000,7 +1006,8 @@ function buildTool(ctx) {
       'Start a handoff with command=context and view=recovery. Check the selected task, pause instructions and ' +
       'outstanding checks. Use view=full for details before acting within the current authorization. ' +
       'Check reviewer eligibility with reviewer-check before dispatch. The host verifies identity. ' +
-      'Use pause and release_pause through apply. Only record human actors or approvals with a real human source. Write ' +
+      'Use pause and release_pause through apply. Use yield_resources or reacquire_resources only with verified project receipts. ' +
+      'Only record human actors or approvals with a real human source. Write ' +
       'an append-only event with `apply` (or the `start` shortcut). Feed JSON payloads through `input`; they ' +
       'travel to the CLI on stdin. Never pass `human: true` unless a real human gave the instruction in this ' +
       'conversation, and never invent evidence. The CLI returns UTF-8 JSON; a non-zero exit is reported as a ' +
@@ -1019,6 +1026,7 @@ function buildTool(ctx) {
           description:
             'init (create), migrate (copy v5 to v6 with target, preview_id and approval), context (read the bounded menu and current card), ' +
             'context-budget (estimate the selected Codex thread context remaining for a subagent task), ' +
+            'preflight (read-only start decisions, optionally filtered by taskId, never reserves resources), ' +
             'reviewer-check (read-only eligibility for this candidate, inspect eligible and reason), ' +
             'start, apply (one command with operations), handoff, check (replay and validate), rebuild (reset the snapshot), ' +
             'recover (drop an uncommitted tail), stats, sync (optional module flush).',
@@ -1041,7 +1049,7 @@ function buildTool(ctx) {
             'For context-budget it may contain task_text, task_tool_tokens and recent_tasks. Sent on stdin as `--input -`.',
         },
         workspace: { type: 'string', description: 'Workspace root override for the CLI.' },
-        taskId: { type: 'string', description: 'Task id for start, context and handoff. For reviewer-check use input.task_id. For apply use task_id in each operation.' },
+        taskId: { type: 'string', description: 'Task id for preflight, start, context and handoff. For reviewer-check use input.task_id. For apply use task_id in each operation.' },
         commandId: { type: 'string', description: 'Unique command id for one apply/start command.' },
         expectedRevision: {
           type: 'integer',
@@ -1070,7 +1078,7 @@ function buildTool(ctx) {
         acceptableMinPercent: { type: 'integer', description: 'Minimum acceptable task utilization percentage, default 50.' },
         acceptableMaxPercent: { type: 'integer', description: 'Maximum acceptable task utilization percentage, default 100.' },
         taskGroup: { type: 'string', description: 'Comparable task group used for the recent median check.' },
-        view: { type: 'string', enum: ['recovery', 'full'], description: 'Use recovery for a concise handoff. Full is the original context format.' },
+        view: { type: 'string', enum: ['recovery', 'full', 'summary'], description: 'Use summary for decisions, recovery for handoff and full before execution.' },
         pointer: { type: 'string', description: 'Read one value by JSON Pointer from a full context, for example /task/contract/checks/0.' },
         keysOnly: { type: 'boolean', description: 'List the keys of the object at pointer.' },
         since: { type: 'string', description: 'Return only records after this revision.' },

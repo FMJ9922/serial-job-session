@@ -67,4 +67,4 @@ The panel uses these same-origin endpoints. POST bodies must be JSON.
 
 The optional [context budget](../references/context-budget.md) command `context-budget` estimates remaining space for a Codex thread from readable local history. Supply `threadId` or use the current thread ID provided by the host.
 
-6.0.1 keeps the method fingerprint from 6.0.0. To preview a v5 migration, use `command: "migrate"` with `instance`, `target` and `dryRun: true`. After one confirmation, submit `preview_id` and a genuine `approval` via `input` to create a separate copy. See [installation and migration](../INSTALL.md) and the [CLI reference](../references/runtime.md).
+6.1.0 adds read-only preflight and [resource transfers](../references/resources.md). Review and explicitly rebind older instances. Older tools cannot read a ledger after its first yield. To preview a v5 migration, use `command: "migrate"` with `instance`, `target` and `dryRun: true`. After one confirmation, submit `preview_id` and a genuine `approval` via `input` to create a separate copy. See [installation and migration](../INSTALL.md) and the [CLI reference](../references/runtime.md).

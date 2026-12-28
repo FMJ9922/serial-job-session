@@ -1,6 +1,6 @@
 {
   "name": "dsh-serial-job-session",
-  "version": "6.0.1",
+  "version": "6.1.0",
   "description": "A workflow for AI coding agents to run long projects within agreed limits, correct course, resume across sessions, and verify results independently.",
   "type": "module",
   "license": "MIT",

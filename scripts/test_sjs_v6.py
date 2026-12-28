@@ -7,6 +7,31 @@ from test_sjs_v5 import WorkflowCase, configuration, create
 
 
 class V6Tests(WorkflowCase):
+    def test_task_radar_metadata_and_human_action_replay(self):
+        self.init()
+        task = create()
+        task["parameters"] = {"task_radar": {"difficulty": 2.5, "estimated_hours": 3}}
+        bad = {**task, "parameters": {"task_radar": {"difficulty": 1.8}}}
+        self.error("INVALID_TASK_RADAR_DIFFICULTY", lambda: self.apply(bad))
+        self.apply(task)
+        self.start()
+        binding = {"op": "assign_role", "task_id": "a", "role": "worker", "slot": "worker-a",
+                   "domain": "default", "handle": "worker-session", "host_session": "lead-session",
+                   "model": "fixture-model"}
+        self.apply(binding)
+        worker = self.state()["roles"]["worker-a"]
+        self.assertEqual((worker["task_id"], worker["model"], worker["attempt"], worker["contract_version"]),
+                         ("a", "fixture-model", 0, 1))
+        hold = self.apply({"op": "pause", "task_id": "a", "pause_id": "manual-step",
+                           "reason": "Device operation pending", "source": "fixture",
+                           "resume_when": "Device confirmation recorded", "human_action": "Confirm on the device"})
+        self.assertEqual(hold["outcomes"][0]["pause"]["human_action"], "Confirm on the device")
+        self.apply({"op": "release_pause", "task_id": "a", "pause_id": "manual-step",
+                    "version": hold["revision"], "source": "fixture", "reason": "Confirmed"})
+        self.assertFalse(self.state()["pauses"])
+        self.assertEqual(self.state()["tasks"]["a"]["parameters"]["task_radar"]["estimated_hours"], 3)
+        self.assertEqual(self.state(), store.rebuild(self.root, persist=False))
+
     def test_milestones_and_modules(self):
         self.init()
         self.assertFalse(self.apply(create())["reporting"]["notify"])

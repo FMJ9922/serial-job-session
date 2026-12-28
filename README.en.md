@@ -6,6 +6,10 @@
 
 Use it for refactors, migrations and batches of fixes that span multiple sessions. If yesterday’s build passed, the next person can still see that nobody has checked the sample data in a browser and that work must stop before publishing. Quick questions and one-off edits rarely need this workflow.
 
+## Check what can start
+
+Recovery includes a read-only dispatch summary. Run `python scripts/sjs.py preflight --instance PATH` to see owners and competing tasks. A pause retains ownership by default. An authorized controller may [yield and reacquire resources](references/resources.md) using verified host receipts. Releasing a pause never reclaims yielded resources. Method upgrades require an explicit template rebind.
+
 ## Start with one deliverable
 
 After installing the skill, try this request in your coding assistant. Adjust the permissions to match your project.

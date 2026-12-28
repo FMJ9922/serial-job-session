@@ -316,6 +316,7 @@ test('the tool schema exposes every v6 subcommand and the shared options', () =>
     'context',
     'context-budget',
     'reviewer-check',
+    'preflight',
     'start',
     'apply',
     'handoff',
@@ -328,7 +329,7 @@ test('the tool schema exposes every v6 subcommand and the shared options', () =>
   for (const key of ['instance', 'routeKey', 'input', 'dryRun', 'human', 'extraArgs', 'threadId', 'contextLimit', 'taskOutputTokens', 'taskToolTokens', 'targetUtilizationPercent', 'acceptableMinPercent', 'acceptableMaxPercent', 'taskGroup']) {
     assert.ok(parameters.properties[key], `missing parameter ${key}`)
   }
-  assert.deepEqual(parameters.properties.view.enum, ['recovery', 'full'])
+  assert.deepEqual(parameters.properties.view.enum, ['recovery', 'full', 'summary'])
   assert.equal(parameters.properties.pointer.type, 'string')
   assert.equal(parameters.properties.keysOnly.type, 'boolean')
   assert.deepEqual(buildArgs({ command: 'context', pointer: '/parameters', keysOnly: true }, false),
@@ -338,6 +339,8 @@ test('the tool schema exposes every v6 subcommand and the shared options', () =>
     ['--view', 'full', '--pointer', '/task/contract', 'context'])
   assert.deepEqual(buildArgs({ command: 'context-budget', threadId: 'thread-1', contextLimit: 1000, taskOutputTokens: 20 }, false),
     ['--thread-id', 'thread-1', '--context-limit', '1000', '--task-output-tokens', '20', 'context-budget'])
+  assert.deepEqual(buildArgs({ command: 'preflight', instance: 'workflows/demo', taskId: 'a' }, true),
+    ['--instance', 'workflows/demo', '--task-id', 'a', '--input', '-', 'preflight'])
   assert.deepEqual(buildArgs({ command: 'reviewer-check', instance: 'workflows/demo' }, true),
     ['--instance', 'workflows/demo', '--input', '-', 'reviewer-check'])
 })

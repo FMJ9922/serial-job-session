@@ -19,7 +19,7 @@ def emit(payload):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("init", "migrate", "context", "context-budget", "reviewer-check", "start", "apply", "handoff", "check", "rebuild", "recover", "stats", "sync"))
+    parser.add_argument("command", choices=("init", "migrate", "context", "context-budget", "reviewer-check", "preflight", "start", "apply", "handoff", "check", "rebuild", "recover", "stats", "sync"))
     parser.add_argument("--instance")
     parser.add_argument("--target", help="New v6 instance path for migrate")
     parser.add_argument("--route-key")
@@ -31,7 +31,7 @@ def main(argv=None):
     parser.add_argument("--actor", default="orchestrator")
     parser.add_argument("--human", action="store_true", help="Use only for an actual human instruction, not agent self-approval")
     parser.add_argument("--role", default="orchestrator")
-    parser.add_argument("--view", choices=("full", "recovery"),
+    parser.add_argument("--view", choices=("full", "recovery", "summary"),
                         help="context/handoff projection (default: recovery)")
     parser.add_argument("--pointer", help="Return one value from full context using an RFC 6901 JSON Pointer")
     parser.add_argument("--keys-only", action="store_true", help="Return only the selected object's keys")
@@ -139,6 +139,14 @@ def main(argv=None):
         elif args.command == "apply":
             require(request is not None, "INPUT_REQUIRED")
             result = store.apply_command(root, request)
+        elif args.command == "preflight":
+            from sjs_preflight import preflight
+            state = store.load_snapshot(root, verify_template=False)
+            require(args.expected_revision is None or args.expected_revision == state["revision"], "REVISION_CONFLICT")
+            require(not request or set(request) <= {"approval", "input_review"}, "INVALID_PREFLIGHT_INPUT")
+            result = preflight(state, root=root, task_id=args.task_id,
+                               actor={"id": args.actor, "kind": "human" if args.human else "agent"},
+                               approval=(request or {}).get("approval"), input_review=(request or {}).get("input_review"))
         elif args.command == "reviewer-check":
             from sjs_review import reviewer_check
             require(request is not None, "INPUT_REQUIRED")
@@ -152,7 +160,7 @@ def main(argv=None):
             state = store.load_snapshot(root, verify_template=False)
             result = build_context(state, task_id=args.task_id, role=args.role, domain=args.domain,
                                    host_session=args.host_session, since=args.since, max_chars=args.max_chars,
-                                   handoff=args.command == "handoff", view=view)
+                                   handoff=args.command == "handoff", view=view, root=root)
             if args.pointer is not None:
                 result = project_pointer(result, args.pointer, keys_only=args.keys_only)
         elif args.command == "start":

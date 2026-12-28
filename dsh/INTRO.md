@@ -67,4 +67,4 @@ dsh plugin add github:FMJ9922/serial-job-session
 
 [上下文余量](../references/context-budget.md)可按需使用 `context-budget` 估算指定 Codex 线程的剩余空间，需可读的本地历史。可传 `threadId`，或由宿主提供当前线程 ID。
 
-6.0.1 保留 6.0.0 的方法指纹。v5 需使用 `command: "migrate"`，提供 `instance`、`target` 和 `dryRun: true`。一次确认后通过 `input` 提交 `preview_id` 和真实 `approval`，生成独立副本。详见[安装与迁移](../INSTALL.md)及[命令参考](../references/runtime.md)。
+6.1.0 新增只读 preflight 和[资源交还](../references/resources.md)，旧实例需要明确重绑。首次交还后不能降级旧工具。v5 需使用 `command: "migrate"`，提供 `instance`、`target` 和 `dryRun: true`。一次确认后通过 `input` 提交 `preview_id` 和真实 `approval`，生成独立副本。详见[安装与迁移](../INSTALL.md)及[命令参考](../references/runtime.md)。

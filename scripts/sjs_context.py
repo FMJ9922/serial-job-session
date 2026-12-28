@@ -9,6 +9,7 @@ from sjs_config import (ROOT, canonical, effective_parameters, effective_policy,
                         parameter_constraints, require, same_template, template_identity)
 from sjs_model import ancestors, blocked_dependencies, has_evidence
 from sjs_pauses import active_pauses
+from sjs_preflight import preflight, summary
 from sjs_review import reviewer_check
 
 
@@ -20,6 +21,8 @@ def _select_recovery_task(state, task_id):
     active = [task for task in tasks.values() if task["status"] in {"doing", "awaiting_acceptance"}]
     parents = {parent for task in active for parent in ancestors(state, task)}
     leaves = [task["id"] for task in active if task["id"] not in parents]
+    # A parked owner is visible in the summary, but must not displace a live worker.
+    leaves = [key for key in leaves if not tasks[key].get("resource_yield")] or leaves
     if len(leaves) == 1:
         return tasks[leaves[0]], {"reason": "active_leaf", "active_leaf_ids": leaves}
     reason = "multiple_active_leaves" if leaves else "no_active_task"
@@ -64,6 +67,8 @@ def _dispatch(state, task):
                      "parameters.recovery_pause", {"paused": marker["paused"], "source": marker["source"]})
         if owner.get("blocked_reason"):
             note("blocked", task_id, "blocked_reason", owner["blocked_reason"])
+        if owner.get("status") in {"accepted", "failed", "cancelled"}:
+            continue
         progress = owner.get("progress", {})
         statements = [progress.get("summary", ""), *progress.get("decisions", [])]
         for statement in statements:
@@ -116,20 +121,50 @@ def evidence_summary(task):
         elif check.get("required", True):
             missing.append(key)
     progress = task.get("progress", {})
-    linked = (progress.get("contract_version") == task["contract_version"]
+    linked = (task["status"] not in {"accepted", "failed", "cancelled"}
+              and progress.get("contract_version") == task["contract_version"]
               and progress.get("candidate_version") == candidate.get("version"))
     return {"verified_checks": verified, "unverified_required": missing,
             "progress_scope": "current_note" if linked else "historical_note" if progress else "none",
             "next_steps": progress.get("next_steps", []) if linked else []}
 
 
+def _brief(payload):
+    """Decision-only view. Keep authority and risks intact, leave execution details in full."""
+    brief = {key: payload[key] for key in (
+        "revision", "task_id", "selection", "dispatch", "preflight", "stop_at", "goal",
+        "authorization", "constraints", "policy", "limits", "budget", "halted", "evidence_risks",
+        "direction_reviews", "migration_required", "rebind_required", "full_view_args", "warnings")}
+    brief.update(schema="sjs-summary/v1", task=None)
+    if "changes" in payload:
+        brief["changes"] = payload["changes"]
+    task = payload["task"]
+    if task:
+        item = brief["task"] = {key: task[key] for key in (
+            "id", "title", "status", "contract_version", "accepted_version", "blocked_by",
+            "preflight", "resource_review") if key in task}
+        if task.get("last_feedback") and task["status"] != "accepted":
+            item["last_feedback"] = task["last_feedback"]
+        item["goal"] = task["contract"]["goal"]
+        item["unverified_required"] = task["evidence_summary"]["unverified_required"]
+        if task.get("progress"):
+            item["progress"] = {k: task["progress"][k] for k in ("summary", "questions", "next_steps")
+                                if task["progress"].get(k)}
+        if task.get("candidate"):
+            item["candidate"] = {k: task["candidate"][k] for k in ("version", "summary") if k in task["candidate"]}
+    # Ambiguous recovery must retain the reasons and pauses of other active leaves.
+    if payload["selection"]["reason"] == "multiple_active_leaves":
+        brief["active_leaves"] = payload["menu"]
+    return brief
+
+
 def build_context(state, *, task_id=None, role="orchestrator", domain=None,
-                  host_session=None, since=None, max_chars=None, handoff=False, view="full"):
+                  host_session=None, since=None, max_chars=None, handoff=False, view="full", root=None):
     definitions = json.loads((ROOT / "roles.json").read_text(encoding="utf-8"))
     require(role in definitions and role != "version", "UNKNOWN_ROLE")
     tasks, cfg = state["tasks"], state["config"]
-    require(view in {"full", "recovery"}, "INVALID_CONTEXT_VIEW")
-    recovery_view = view == "recovery"
+    require(view in {"full", "recovery", "summary"}, "INVALID_CONTEXT_VIEW")
+    recovery_view = view != "full"
     if recovery_view:
         task, selection = _select_recovery_task(state, task_id)
     elif task_id is not None:
@@ -152,11 +187,14 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
         reuse = {"action": "check_lead", "reason": "Run reviewer-check for the lead before assigning another reviewer."}
     if role == "orchestrator" and not candidates:
         reuse = {"action": "current", "reason": "Use the current lead. Verify independence before reviewing."}
+    report = preflight(state, root=root, peers=False)
     dispatch = _dispatch(state, task)
+    if task and task.get("resource_yield") and task["status"] == "doing" and dispatch["status"] == "unverified":
+        dispatch["status"] = "resources_yielded"
     if dispatch["status"] != "unverified":
         reuse = {"action": "wait", "reason": dispatch["status"]}
     payload = {"schema": "sjs-context/v6", "revision": state["revision"], "task_id": (task or {}).get("id"),
-               "dispatch": dispatch, "stop_at": (task or {}).get("contract", {}).get("stop_at", cfg.get("stop_at")),
+               "preflight": summary(report), "dispatch": dispatch, "stop_at": (task or {}).get("contract", {}).get("stop_at", cfg.get("stop_at")),
                "evidence_risks": {k: v for k, v in state.get("evidence_risks", {}).items() if "resolution" not in v},
                "direction_reviews": {k: t["direction_review"] for k, t in tasks.items()
                                      if t.get("direction_review") and t["status"] not in {"accepted", "failed", "cancelled"}},
@@ -169,6 +207,10 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
                "task": None, "menu": [], "knowledge": [], "warnings": [], "historical_scan": False,
                "output_evidence_read": False, "same_task": bool(handoff and task)}
     if recovery_view:
+        payload["preflight"]["other_pauses"] = [
+            {k: p[k] for k in ("task_id", "pause_id", "version", "reason", "resume_when", "human_action") if k in p}
+            for p in state.get("pauses", {}).values()
+            if p.get("task_id") and p["task_id"] != payload["task_id"]]
         full_args = ["--view", "full", "--task-id", task["id"]] if task else None
         payload.update(schema="sjs-recovery/v6", selection=selection, full_view_args=full_args,
                        rebind_required=not same_template(cfg["template"], template_identity()),
@@ -187,10 +229,27 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
             keys = ("id", "title", "parent_id", "contract_version", "status", "blocked_reason", "attempt",
                     "revision", "paths", "tools", "resources", "candidate", "progress", "last_feedback", "accepted_version")
         payload["task"] = {k: copy.deepcopy(task[k]) for k in keys if k in task}
+        if task["id"] in report["tasks"]:
+            payload["task"]["preflight"] = report["tasks"][task["id"]]
         if recovery_view:
             payload["task"]["evidence_summary"] = evidence_summary(task)
             if payload["task"]["evidence_summary"]["progress_scope"] == "historical_note":
                 payload["task"]["historical_progress"] = payload["task"].pop("progress")
+            item = payload["task"]
+            if task.get("resource_review"):
+                item["resource_review"] = copy.deepcopy(task["resource_review"])
+            if item.get("candidate"):
+                candidate = item["candidate"]
+                if len(canonical(candidate)) > 1024:
+                    item["candidate"] = {k: candidate[k] for k in ("version", "summary", "contract_version") if k in candidate}
+                    item["candidate"].update(evidence_count=len(candidate.get("evidence", [])), pointer="/task/candidate")
+            evidence = item["evidence_summary"]
+            if len(canonical(evidence["verified_checks"])) > 1024:
+                evidence["verified_counts"] = {k: len(v) for k, v in evidence.pop("verified_checks").items()}
+                evidence["verified_pointer"] = "/task/assessments/acceptance/checks"
+            if item.get("historical_progress"):
+                item["historical_progress"] = {"summary": item["historical_progress"]["summary"],
+                                               "pointer": "/task/progress"}
             payload["task"]["contract"] = {k: copy.deepcopy(task["contract"][k]) for k in ("goal", "checks")}
             payload["task"]["blocked_by"] = blocked_dependencies(state, task)
             payload["task"]["omitted_contract_pointers"] = [
@@ -201,6 +260,10 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
             overrides.update({o["step"]: o for o in task.get("overrides", [])})
             payload["task"]["overrides"] = list(overrides.values())
             payload["task"]["assessments"] = copy.deepcopy(task["assessments"])
+            if task.get("resource_review"):
+                payload["task"]["resource_review"] = copy.deepcopy(task["resource_review"])
+            if task["status"] in {"accepted", "cancelled", "failed"}:
+                payload["task"]["progress_scope"] = "historical_note" if task.get("progress") else "none"
             payload["task"]["contributors"] = list(task["contributors"])
             payload["task"]["reviewers"] = list(task["reviewers"])
             payload["task"]["dependencies"] = [{"id": key, "status": tasks[key]["status"], "version": tasks[key].get("accepted_version"),
@@ -226,8 +289,16 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
         pauses = [s["value"] for s in gate["sources"] if s["field"] == "pause"]
         item = {"id": t["id"], "title": t["title"], "status": t["status"],
                 "parent_id": t.get("parent_id"), "blocked_by": blocked, "reason": t.get("blocked_reason")}
+        check = report["tasks"].get(t["id"], {})
+        item["preflight"] = check.get("verdict", "not_applicable")
+        if check.get("primary"):
+            item["reason"] = check["primary"]
+        if check.get("owner"):
+            item["owner"] = check["owner"]
+        if check.get("ownership"):
+            item["ownership"] = check["ownership"]["state"]
         if not recovery_view:
-            item["ready"] = t["status"] == "ready" and not blocked and gate["status"] == "unverified"
+            item["ready"] = item["preflight"] == "eligible" and gate["status"] == "unverified"
         if ambiguous or gate["status"] != "unverified":
             item["dispatch_status"] = gate["status"]
         if pauses:
@@ -250,14 +321,26 @@ def build_context(state, *, task_id=None, role="orchestrator", domain=None,
         payload["warnings"].append("MENU_ONLY: choose a task according to the selected autonomy policy; context does not start it")
     limit = max_chars or cfg["context_chars"]
     require(isinstance(limit, int) and limit > 0, "INVALID_CONTEXT_BUDGET")
-    # Only optional summaries are shed; preserve contract and scope.
-    while not ambiguous and len(canonical(payload)) > limit and payload["menu"]:
-        payload["menu"].pop()
-    while len(canonical(payload)) > limit and payload["knowledge"]:
-        payload["knowledge"].pop()
-    if len(payload["menu"]) < payload["menu_count"]:
-        payload["warnings"].append("MENU_TRUNCATED")
-    if len(canonical(payload)) > limit:
-        payload["warnings"].append("CONTEXT_OVER_BUDGET: protected contract and authorization retained")
-    payload["measurements"] = {"chars": len(canonical(payload)), "bytes": len(canonical(payload).encode("utf-8")), "limit_chars": limit}
+    # Include the measurement itself and any warnings in the final serialized size.
+    if view == "summary":
+        payload = _brief(payload)
+    stats = payload["measurements"] = {"chars": 0, "bytes": 0, "limit_chars": limit}
+    while True:
+        if "menu" in payload and len(payload["menu"]) < payload["menu_count"] and "MENU_TRUNCATED" not in payload["warnings"]:
+            payload["warnings"].append("MENU_TRUNCATED")
+        text = canonical(payload)
+        measured = len(text), len(text.encode("utf-8"))
+        if measured != (stats["chars"], stats["bytes"]):
+            stats["chars"], stats["bytes"] = measured
+            continue
+        if stats["chars"] <= limit:
+            break
+        if not ambiguous and payload.get("menu"):
+            payload["menu"].pop()
+        elif payload.get("knowledge"):
+            payload["knowledge"].pop()
+        elif not any(w.startswith("CONTEXT_OVER_BUDGET") for w in payload["warnings"]):
+            payload["warnings"].append("CONTEXT_OVER_BUDGET: protected contract and authorization retained")
+        else:
+            break
     return payload

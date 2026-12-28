@@ -22,6 +22,18 @@
 
 运行时不为找卡扫描目录。默认上下文预算12000字符，优先删减可选菜单和经验；合同、授权及约束不截断，超限明确告警。输出中的 evidence 是引用，不代表脚本读取或核实了证据正文。
 
+## 任务看板记录
+
+任务建卡时记录 `create.parameters.task_radar`。可在调查后通过指定 `task_id` 的 `set_parameters` 补录或调整。该记录只供汇报和看板使用，可选估分计时模块仍独立。
+
+```json
+{"task_radar":{"difficulty":2.5,"estimated_hours":3,"estimate_source":"按当前合同与必验项预估"}}
+```
+
+- `difficulty` 为 0.5–5 星，以半星为步长。`estimated_hours` 为预计总工时。`estimate_source` 写估算依据。缺少足够依据时留空。已启用估分模块时，看板优先取最新的 `estimate.hours`。
+- 派工时如宿主提供真实型号，给 worker 的 `assign_role` 带 `task_id` 和 `model`。绑定记录任务、尝试编号和合同版本。改派、更换型号或开始新尝试时更新绑定。由主 Agent 直接执行时，可用任务参数 `active_worker` 记录 `model`、`status: "working"`、`attempt` 和 `contract_version`。完成执行时将 `status` 更新为 `"idle"`。只使用宿主确认的型号，模型未知时留空。
+- 看板按账本读状态。需要当前用户行动时，用 [pause](pauses.md) 说清行动、恢复条件和所影响的范围。后续分支的停点保留在对应分支。解除后用 `release_pause` 登记实际解除，避免界面继续显示旧行动。
+
 ## apply 与最小生命周期
 
 `apply --instance PATH --input 命令.json`，也可 `--input -` 从 stdin 读取。每条命令必须有唯一 command_id、当前 expected_revision、真实 actor 和非空 operations。首次成功后原样重试返回 duplicate；同 ID 不同内容报冲突。示例命令中的 revision 必须从当前 context 取得。
@@ -114,3 +126,12 @@
 不完整末行不是已提交事件。先 `recover --dry-run` 查看，再 `recover`：把残片保存到实例外 private 目录，仅截去未提交尾部并重建快照。完整但损坏的记录不能自动跳过。残留锁需明确 `--break-stale-lock`，只允许确认进程已结束的锁；活跃写者绝不强行覆盖。
 
 实例外 `.serial-job-session/private/` 保存锁和故障恢复数据，建议 gitignore。运行数据不进入共享 skill。模板变化报告 TEMPLATE_CHANGED，不自动重算完整性或改写实例来掩盖变化。
+
+## 只读开工预检
+
+日常选卡用 `context --view summary` 直接读行动摘要，保留授权、暂停、风险和未验项。需要接管细节用默认 recovery，执行前用 full。各视图自动给出 preflight。需要全部结果时使用 `python scripts/sjs.py preflight --instance PATH`。可用 --task-id ID 限定一张卡，用 --expected-revision N 检查修订，用 --actor 指定实际主控主体。单卡 --input - 可附真实 approval 或 input_review。查询不写入、不占用资源，也不启动外部工具。
+
+- eligible 只表示按当前主体和快照单独申请可尝试。blocked、needs_confirmation、unknown 分别表示被阻断、需确认、条件未核实。not_applicable 表示当前阶段不适用开工。继续执行和待验收单列。项目还需核本地额外前置与实际权限。
+- primary 与 start 保持相同的首个运行时拒绝。conflicts 列出占用者、资源名和相交路径。全量预检的 competes_with 提醒多个候选不能同时取得资源。菜单会裁剪，统计在裁剪前完成。旧进度中的暂停文字仍为 advisory 提醒。
+- 终态旧 progress 在日常视图作为历史，完整视图可用 /task/progress 查阅。大候选和验收证据只显示摘要、数量与完整上下文指针。measurements 包括测量字段本身，按紧凑 JSON 计算。
+- yield_resources、reacquire_resources 只通过 apply 各自单独提交。详见[现场回执、权限和代次](resources.md)。

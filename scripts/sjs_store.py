@@ -13,6 +13,7 @@ from pathlib import Path
 
 from sjs_config import (ROOT, SJSError, canonical, digest, prepare_config, require,
                         same_template, template_identity, validate_overrides)
+from sjs_resources import TRANSFERS, capture_receipt
 from sjs_model import actor_record, empty_state, reduce_command, TERMINAL
 
 STREAMS = ("tasks", "direction")
@@ -124,6 +125,10 @@ def load_run(instance):
 def _save_state(root, state):
     cache = copy.deepcopy(state)
     cache.pop("checksum", None)
+    # An old reader must reject the cache and encounter the unsupported transfer
+    # event on replay, even if someone tries an explicit template downgrade.
+    if cache.get("resource_protocol"):
+        cache["schema"] = "sjs-state/v6+resources"
     cache["checksum"] = digest(cache)
     atomic_json(Path(root) / "state.json", cache)
 
@@ -133,7 +138,11 @@ def _cached_state(root):
         require((Path(root) / "state.json").resolve().is_relative_to(Path(root).resolve()), "SNAPSHOT_PATH_ESCAPE")
         state = read_json(Path(root) / "state.json")
         checksum = state.pop("checksum")
-        require(state.get("schema") in {"sjs-state/v5", "sjs-state/v6"} and digest(state) == checksum, "SNAPSHOT_INVALID")
+        require(digest(state) == checksum, "SNAPSHOT_INVALID")
+        if state.get("resource_protocol"):
+            require(state["resource_protocol"] == 1 and state["schema"] == "sjs-state/v6+resources", "SNAPSHOT_INVALID")
+            state["schema"] = "sjs-state/v6"
+        require(state.get("schema") in {"sjs-state/v5", "sjs-state/v6"}, "SNAPSHOT_INVALID")
         require(all(k in state for k in ("config", "commands", "cursors", "segments", "run_hash")), "SNAPSHOT_INVALID")
         return state
     except (OSError, ValueError, KeyError, TypeError, SJSError):
@@ -268,6 +277,11 @@ def _rotate(root, state, stream):
     state["cursors"][new_rel] = 0
 
 
+def check_start_files(root, state, task):
+    for scope in (state["config"], task):
+        validate_overrides(copy.deepcopy(scope.get("overrides", [])), root)
+
+
 def _prepare(root, state, request):
     command = copy.deepcopy(request)
     require(isinstance(command.get("command_id"), str) and command["command_id"].strip(), "COMMAND_ID_REQUIRED")
@@ -304,10 +318,11 @@ def _prepare(root, state, request):
             require(op["task_id"] in known_tasks, "TASK_NOT_FOUND", task_id=op["task_id"])
         if "overrides" in op:
             validate_overrides(op["overrides"], root)
-        if op.get("op") == "start":
-            task = state["tasks"].get(op.get("task_id"), {})
-            for overrides in (state["config"].get("overrides", []), task.get("overrides", [])):
-                validate_overrides(copy.deepcopy(overrides), root)
+        if op.get("op") in {"start", "reacquire_resources"}:
+            check_start_files(root, state, state["tasks"].get(op.get("task_id"), {}))
+        if op.get("op") in TRANSFERS:
+            require(len(operations) == 1, "RESOURCE_TRANSFER_MUST_BE_SINGLE")
+            capture_receipt(state, op)
         if op.get("op") == "timing":
             require(state["config"]["modules"]["estimates"], "ESTIMATES_DISABLED")
             import sjs_estimates
@@ -347,7 +362,7 @@ def reporting(state, command, outcomes):
     terminal = any(state["tasks"].get(op.get("task_id"), {}).get("status") in TERMINAL
                    for op in command["operations"] if op["op"] in {"accept", "cancel", "reject", "fail"})
     urgent = denied or bool(ops & {"pause", "flag_risk", "resume", "release_pause"})
-    notify = urgent or terminal or "start" in ops
+    notify = urgent or terminal or "start" in ops or bool(ops & TRANSFERS)
     if mode == "detailed":
         notify |= bool(ops - {"progress", "usage", "timing", "sync_receipt"})
     elif mode == "milestones":

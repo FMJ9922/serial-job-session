@@ -1,0 +1,23 @@
+{
+  "$id": "sjs-resource-receipt/v1",
+  "type": "object",
+  "required": ["instance_id", "revision", "task_id", "contract_version", "expected_epoch", "input_digest", "evidence"],
+  "properties": {
+    "instance_id": {"type": "string", "minLength": 1},
+    "revision": {"type": "integer", "minimum": 1},
+    "task_id": {"type": "string", "minLength": 1},
+    "contract_version": {"type": "integer", "minimum": 1},
+    "expected_epoch": {"type": "string", "minLength": 1},
+    "input_digest": {"type": "string", "minLength": 64},
+    "evidence": {"type": "string", "minLength": 1},
+    "pause_id": {"type": "string", "minLength": 1},
+    "pause_version": {"type": "integer", "minimum": 1},
+    "execution": {"type": "string"},
+    "external_settled": {"type": "boolean"},
+    "pending_writes": {"type": "integer", "minimum": 0},
+    "yield_ref": {"type": "integer", "minimum": 1},
+    "previous_input_digest": {"type": "string", "minLength": 64},
+    "affected_checks": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "change_review": {"type": "string", "minLength": 1}
+  }
+}
